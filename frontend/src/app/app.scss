@@ -1,0 +1,231 @@
+:host {
+	display: block;
+	min-height: 100vh;
+	color: #ddd9c9;
+	font-family: 'IBM Plex Mono', 'Courier New', monospace;
+}
+
+.app-shell { min-height: 100vh; background: #111512; }
+.topbar { height: 68px; display: flex; align-items: center; justify-content: space-between; padding: 0 34px; border-bottom: 1px solid #30372e; background: #151a16; }
+.brand { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
+.brand-sigil, .creation-emblem { display: grid; place-items: center; color: #d3b778; border: 1px solid #806c44; font-family: 'Cinzel', Georgia, serif; }
+.brand-sigil { width: 34px; height: 34px; font-size: 20px; }
+.brand-name { font-family: 'Cinzel', Georgia, serif; font-size: 15px; letter-spacing: 2px; line-height: 1.15; }
+.brand-name small { display: block; margin-top: 3px; color: #788073; font: 8px 'IBM Plex Mono', monospace; letter-spacing: 1.2px; }
+.chapter, .save-indicator { display: flex; align-items: center; gap: 10px; color: #9da391; font-size: 10px; letter-spacing: 1.2px; }
+.status-light, .save-dot { width: 6px; height: 6px; background: #b7a16b; display: inline-block; }
+.chapter-rule { height: 1px; width: 26px; background: #444b3e; }
+.topbar-actions { display: flex; align-items: center; gap: 20px; }
+.save-indicator { color: #778072; font-size: 9px; }
+.save-dot { border-radius: 50%; background: #85a37d; }
+.icon-button { width: 32px; height: 32px; border: 1px solid #475044; background: transparent; color: #c3b889; font: 22px 'IBM Plex Mono', monospace; cursor: pointer; }
+.icon-button:hover { border-color: #c3b889; color: #f0dda0; }
+.game-layout { width: min(1540px, 100%); min-height: calc(100vh - 68px); margin: 0 auto; padding: 28px 34px 32px; display: grid; grid-template-columns: 220px minmax(420px, 1fr) 276px; gap: 26px; }
+.left-rail, .right-rail { display: flex; flex-direction: column; gap: 20px; }
+.identity-panel, .inventory-panel, .combat-panel, .actions-panel, .log-panel { border-top: 1px solid #59604d; background: #171d18; padding: 16px; }
+.eyebrow, .panel-heading, .level-line, .hero-stats dt, .inventory-slot small, .bar-label, .resource-line, .map-topline, .map-bottomline, .depth-marker, .name-label, .creation-footer { font-size: 9px; letter-spacing: 1.15px; }
+.eyebrow { color: #a49264; }
+.hero-mark { width: 76px; height: 84px; margin: 24px auto 13px; display: grid; place-items: center; border: 1px solid #78694a; background: linear-gradient(145deg, #30342b, #1d241f 62%); color: #e4c57c; font: 42px 'Cinzel', Georgia, serif; clip-path: polygon(50% 0, 94% 18%, 88% 76%, 50% 100%, 12% 76%, 6% 18%); }
+.hero-mark[data-class='mago'] { color: #8eb6ad; border-color: #567d75; }
+.hero-mark[data-class='bardo'] { color: #d49b7b; border-color: #875b4e; }
+.identity-panel h1 { margin: 0; text-align: center; color: #e6e1d1; font: 18px 'Cinzel', Georgia, serif; }
+.hero-class { margin: 6px 0 22px; text-align: center; color: #8c9383; font-size: 10px; text-transform: uppercase; letter-spacing: 1.1px; }
+.level-line { display: flex; justify-content: space-between; color: #a6a895; font-size: 8px; }
+.xp-track, .health-track { height: 5px; background: #30362f; overflow: hidden; }
+.xp-track { margin-top: 7px; }
+.xp-track span { display: block; height: 100%; background: #ad9662; transition: width .65s ease-out; }
+.hero-stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; padding: 18px 0 0; margin: 0; }
+.hero-stats div { padding-left: 7px; border-left: 1px solid #3c4439; }
+.hero-stats dt { color: #788073; font-size: 7px; }
+.hero-stats dd { margin: 6px 0 0; color: #d5cfba; font-size: 12px; }
+.empty-hero { padding: 27px 0 18px; color: #858b7c; text-align: center; }
+.empty-hero span { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto 13px; border: 1px dashed #626751; color: #b29d6b; font-size: 24px; }
+.empty-hero p, .awaiting-hero p { font-size: 10px; line-height: 1.8; }
+.panel-heading { display: flex; justify-content: space-between; align-items: center; color: #b8b39f; }
+.muted-count { color: #757d70; font-size: 8px; }
+.equipment-list { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.equipment-item { min-width: 0; min-height: 39px; display: flex; align-items: center; gap: 8px; padding: 5px 7px; border: 1px solid #414a3e; background: #1d241e; }
+.equipment-item > i { color: #b6a477; font-size: 13px; font-style: normal; }
+.equipment-item > span { min-width: 0; flex: 1; }
+.equipment-item b, .equipment-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.equipment-item b { color: #c6c6b7; font-size: 8px; font-weight: 400; }
+.equipment-item small { margin-top: 3px; color: #858e80; font-size: 7px; text-transform: uppercase; }
+.equipment-item em { color: #b1b997; font-size: 8px; font-style: normal; }
+.equipment-item[data-rarity='royale'] { border-color: #4a6575; }
+.equipment-item[data-rarity='royale'] small { color: #8db4c8; }
+.equipment-item[data-rarity='gloriosa'] { border-color: #897247; }
+.equipment-item[data-rarity='gloriosa'] small { color: #dbc27b; }
+.inventory-slot { width: 100%; height: 34px; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 7px; margin-top: 8px; border: 1px solid #384138; color: #778273; }
+.inventory-slot span { font-size: 15px; line-height: 1; }
+.inventory-slot small { color: #9c9b87; font-size: 7px; letter-spacing: .5px; }
+.gold-value { position: relative; display: flex; align-items: center; gap: 3px; color: #e2c36d !important; }
+.coin-icon { color: #f2d879; font-size: 10px; }
+.coin-gain { position: absolute; left: 9px; top: -13px; opacity: 0; color: #ead37f; font-size: 8px; white-space: nowrap; pointer-events: none; }
+.coin-gain.visible { animation: coin-rise .8s ease-out both; }
+.coin-bump .coin-icon { animation: coin-spin .45s ease-in-out; }
+.rail-note { margin-top: auto; padding: 13px 10px 0; border-top: 1px solid #30382f; color: #8e907f; }
+.note-mark { color: #bb9f63; font-family: Georgia, serif; font-size: 24px; }
+.rail-note p { margin: 3px 0 10px; font: italic 12px/1.6 'Cinzel', Georgia, serif; }
+.rail-note small { color: #687165; font-size: 7px; letter-spacing: .9px; }
+.play-area { min-width: 0; display: flex; flex-direction: column; }
+.play-heading { min-height: 60px; display: flex; justify-content: space-between; align-items: flex-start; }
+.play-heading h2 { margin: 5px 0 0; color: #e8e1cd; font: 23px 'Cinzel', Georgia, serif; }
+.depth-marker { display: flex; align-items: center; gap: 10px; color: #838b7d; }
+.depth-marker b { display: grid; place-items: center; width: 31px; height: 31px; border: 1px solid #59604d; color: #d7c58e; font-size: 13px; font-weight: 400; }
+.map-panel { height: 426px; min-height: 426px; display: flex; flex-direction: column; border: 1px solid #3e493e; background: #111714; box-shadow: inset 0 0 45px #090e0b; }
+.map-topline, .map-bottomline { height: 38px; min-height: 38px; flex: 0 0 38px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px; color: #8c9585; font-size: 8px; }
+.map-topline { border-bottom: 1px solid #303b32; }
+.map-topline i { display: inline-block; width: 6px; height: 6px; margin-right: 7px; background: #a98955; }
+.map-topline b { color: #515c50; font-weight: 400; }
+.game-viewport { height: 350px; min-height: 0; flex: 0 0 350px; overflow: hidden; cursor: crosshair; }
+.game-viewport canvas { display: block; image-rendering: pixelated; }
+.map-bottomline { justify-content: flex-start; border-top: 1px solid #303b32; color: #a0a18f; font-size: 7px; }
+.map-hint { margin-left: auto; color: #6f786d; }
+.map-key { display: inline-grid; place-items: center; width: 15px; height: 15px; margin-right: 4px; border: 1px solid currentColor; font-style: normal; }
+.player-key { color: #d4b975; }
+.enemy-key { color: #cd7059; }
+.log-panel { flex: 1; min-height: 137px; margin-top: 18px; }
+.log-lines { display: flex; flex-direction: column; gap: 7px; margin-top: 15px; }
+.log-lines p { margin: 0; color: #a4a493; font-size: 10px; line-height: 1.4; }
+.log-lines p:first-child { color: #d2bd86; }
+.log-arrow { color: #a98e56; }
+.muted-log { color: #707a6c !important; }
+.combat-panel, .actions-panel { padding: 17px; }
+.encounter-mark { color: #ae815e; font-family: 'Cinzel', Georgia, serif; font-size: 15px; }
+.enemy-card { display: flex; align-items: center; gap: 12px; padding: 19px 0 14px; }
+.enemy-glyph { width: 44px; height: 48px; display: grid; place-items: center; border: 1px solid #704b40; background: #29211e; color: #d3785d; font: bold 27px monospace; }
+.enemy-glyph.unseen { border-color: #455046; background: #202722; color: #899184; }
+.enemy-title h3 { margin: 0 0 5px; color: #ded8c8; font: 12px 'Cinzel', Georgia, serif; }
+.enemy-title span { color: #9c7461; font-size: 7px; letter-spacing: .8px; }
+.bar-label { display: flex; justify-content: space-between; margin: 4px 0 7px; color: #8d9585; font-size: 8px; }
+.bar-label b { color: #d6d1c1; font-size: 9px; font-weight: 400; }
+.bar-label i { color: #788072; font-style: normal; }
+.health-track span { display: block; width: 100%; height: 100%; background: #a85e4c; transition: width .25s ease; }
+.health-track.hidden-track { background: repeating-linear-gradient(135deg, #30362f 0 4px, #242b26 4px 8px); }
+.health-track:not(.enemy-track) span { background: #8b9b66; }
+.versus-divider { height: 30px; display: flex; align-items: center; gap: 10px; color: #6f776b; font-size: 8px; }
+.versus-divider::before, .versus-divider::after { content: ''; height: 1px; flex: 1; background: #343c34; }
+.resource-line { display: flex; align-items: center; gap: 6px; margin-top: 13px; color: #798378; font-size: 8px; }
+.resource-line b { margin-left: auto; color: #9bc0b4; font-weight: 400; }
+.mana-pips { display: flex; gap: 3px; margin-left: auto; }
+.mana-pips i { width: 7px; height: 7px; background: #344842; }
+.mana-pips i.filled { background: #83b3a5; }
+.actions-panel { flex: 1; }
+.action-button { width: 100%; min-height: 58px; display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px; border: 1px solid #3b453a; background: #1c241e; color: #ddd8c9; text-align: left; cursor: pointer; }
+.action-button:hover:not(:disabled) { border-color: #a18d5c; background: #252d24; }
+.action-button:disabled { opacity: .43; cursor: not-allowed; }
+.primary-action { border-color: #776442; background: #28271e; }
+.action-key { width: 27px; height: 27px; flex: 0 0 27px; display: grid; place-items: center; border: 1px solid #806d47; color: #d4bd7d; font-size: 11px; }
+.ability-key { color: #a7c7b9; border-color: #536f62; }
+.potion-key { color: #d68e73; border-color: #87574a; }
+.action-copy { min-width: 0; flex: 1; }
+.action-copy b, .action-copy small { display: block; }
+.action-copy b { overflow: hidden; color: #d5d3c4; font-size: 9px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.action-copy small { margin-top: 4px; color: #7e887b; font-size: 8px; }
+.action-cost { color: #818a7d; font-size: 7px; white-space: nowrap; }
+.turn-reminder { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 13px 11px; border-left: 2px solid #9a7955; background: #1b201a; color: #a8a28f; }
+.turn-glyph { color: #cfab69; font: 17px Georgia, serif; }
+.turn-reminder p { margin: 0; font-size: 8px; line-height: 1.7; }
+.awaiting-hero { padding: 20px 0; color: #8d9382; text-align: center; }
+.awaiting-hero span { color: #b6a16c; font-size: 22px; }
+.result-stamp { margin: 16px 0 12px; padding: 12px; border: 1px solid #805548; color: #ce836c; text-align: center; font: 15px 'Cinzel', Georgia, serif; letter-spacing: 2px; }
+.result-stamp.victory { border-color: #788456; color: #c3cb8b; }
+.creation-overlay { position: fixed; z-index: 5; inset: 68px 0 0; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: rgb(7 11 9 / 74%); backdrop-filter: blur(3px); animation: veil-in .45s ease both; }
+.creation-panel { width: min(520px, 100%); max-height: calc(100dvh - 100px); overflow-y: auto; padding: 27px 38px 23px; border: 1px solid #71644b; background: #171d18; box-shadow: 0 20px 90px #070a08; animation: rise-in .45s .08s ease both; }
+.creation-preview { position: relative; width: 56px; height: 70px; margin: 0 auto 15px; image-rendering: pixelated; }
+.creation-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; image-rendering: pixelated; }
+.creation-emblem { width: 43px; height: 48px; margin: 0 auto 20px; font-size: 25px; }
+.creation-panel > .eyebrow, .creation-panel h2, .creation-copy { text-align: center; }
+.creation-panel h2 { margin: 11px 0 8px; color: #eee5ce; font: 29px/1.25 'Cinzel', Georgia, serif; }
+.creation-copy { margin: 0; color: #8c9384; font-size: 10px; }
+.class-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 25px; }
+.class-option { min-width: 0; padding: 12px 4px 10px; border: 1px solid #3d473d; background: #1c241e; color: #b8bdab; cursor: pointer; }
+.class-option:hover, .class-option.selected { border-color: #b19a65; background: #28291f; }
+.class-mark { display: grid; place-items: center; width: 30px; height: 32px; margin: 0 auto 8px; color: #cfb572; font: 19px 'Cinzel', Georgia, serif; }
+.class-option:nth-child(2) .class-mark { color: #91b9aa; }
+.class-option:nth-child(3) .class-mark { color: #d09376; }
+.class-name, .class-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.class-name { font-size: 9px; }
+.class-title { margin-top: 5px; color: #7f887b; font-size: 7px; letter-spacing: .5px; }
+.class-description { height: 29px; margin: 11px 0 18px; color: #a1a18f; text-align: center; font-size: 9px; line-height: 1.5; }
+.appearance-group { margin: 0 0 13px; }
+.appearance-label { display: block; margin-bottom: 7px; color: #a39a7d; font-size: 8px; letter-spacing: 1.15px; }
+.appearance-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.outfit-option, .trait-option { min-width: 0; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 4px; border: 1px solid #3d473d; background: #1c241e; color: #aeb5a5; font: 8px 'IBM Plex Mono', monospace; cursor: pointer; }
+.outfit-option:hover, .outfit-option.selected, .trait-option:hover, .trait-option.selected { border-color: #b19a65; background: #28291f; color: #e0d4b4; }
+.outfit-option i { width: 12px; height: 12px; flex: 0 0 12px; border: 1px solid #aaa58b; }
+.trait-option i { color: #c8b47d; font: 12px 'IBM Plex Mono', monospace; font-style: normal; }
+.trait-group { margin-bottom: 16px; }
+.name-label { display: block; margin-bottom: 7px; color: #a39a7d; font-size: 8px; }
+.name-input { width: 100%; height: 39px; padding: 0 11px; border: 1px solid #495245; outline: none; background: #111713; color: #e2dac3; font: 12px 'IBM Plex Mono', monospace; }
+.name-input:focus { border-color: #b19a65; }
+.begin-button { width: 100%; height: 46px; display: flex; justify-content: space-between; align-items: center; margin-top: 13px; padding: 0 14px; border: 1px solid #a48d59; background: #9c8050; color: #171912; font: 9px 'IBM Plex Mono', monospace; letter-spacing: 1.3px; cursor: pointer; }
+.begin-button:hover { background: #c3a86e; }
+.begin-button b { font-size: 17px; font-weight: 400; }
+.creation-footer { display: flex; justify-content: space-between; margin-top: 19px; color: #6f786b; font-size: 7px; }
+.loot-overlay { position: fixed; z-index: 6; inset: 68px 0 0; display: grid; place-items: center; overflow-y: auto; padding: 18px; background: rgb(7 11 9 / 78%); backdrop-filter: blur(4px); animation: veil-in .25s ease both; }
+.loot-panel { width: min(440px, 100%); padding: 25px 30px 21px; border: 1px solid #696e60; background: #171d18; box-shadow: 0 20px 90px #070a08; animation: rise-in .35s ease both; }
+.loot-emblem { width: 44px; height: 44px; display: grid; place-items: center; margin: 0 auto 13px; border: 1px solid #787e71; color: #bcbca7; font-size: 24px; animation: loot-shine 1.8s ease-in-out infinite alternate; }
+.loot-panel[data-rarity='royale'] { border-color: #668aa1; }
+.loot-panel[data-rarity='royale'] .loot-emblem { border-color: #668aa1; color: #9dcce2; }
+.loot-panel[data-rarity='gloriosa'] { border-color: #a78b50; box-shadow: 0 0 34px rgb(202 169 91 / 12%), 0 20px 90px #070a08; }
+.loot-panel[data-rarity='gloriosa'] .loot-emblem { border-color: #c4a85f; color: #f0d477; }
+.loot-panel > .eyebrow, .loot-panel h2, .loot-rarity { text-align: center; }
+.loot-panel h2 { margin: 8px 0 6px; color: #e7e1d0; font: 20px 'Cinzel', Georgia, serif; }
+.loot-rarity { margin: 0; color: #9ca091; font-size: 8px; letter-spacing: 1.2px; text-transform: uppercase; }
+.loot-panel[data-rarity='royale'] .loot-rarity { color: #91bfd4; }
+.loot-panel[data-rarity='gloriosa'] .loot-rarity { color: #dfc578; }
+.loot-comparison { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr); align-items: center; gap: 8px; margin: 22px 0 18px; }
+.loot-comparison > div { min-width: 0; min-height: 76px; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 9px; border: 1px solid #3b443b; background: #1c231e; }
+.loot-comparison > div > span { color: #778173; font-size: 7px; letter-spacing: 1px; }
+.loot-comparison b { overflow: hidden; color: #d3cfbd; font-size: 9px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.loot-comparison small { color: #969985; font-size: 7px; }
+.loot-comparison .new-item { border-color: #8c794b; }
+.loot-comparison .new-item > span, .loot-comparison .new-item small { color: #d2b970; }
+.comparison-arrow { color: #c2ad71; text-align: center; }
+.loot-equip, .loot-discard { width: 100%; height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; font: 9px 'IBM Plex Mono', monospace; letter-spacing: 1px; cursor: pointer; }
+.loot-equip { border: 1px solid #b39a60; background: #9c8050; color: #171912; }
+.loot-equip:hover { background: #c3a86e; }
+.loot-equip span { font-size: 15px; }
+.loot-discard { justify-content: center; height: 34px; margin-top: 5px; border: 0; background: transparent; color: #959385; font-size: 8px; }
+.loot-discard:hover { color: #e5b19c; }
+.loot-not-upgrade { margin: 0 0 5px; color: #b7ad94; text-align: center; font-size: 9px; }
+@keyframes veil-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes coin-rise { 0% { opacity: 0; transform: translateY(7px); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-13px); } }
+@keyframes coin-spin { 0% { transform: scale(1) rotateY(0); } 50% { transform: scale(1.7) rotateY(90deg); } 100% { transform: scale(1) rotateY(180deg); } }
+@keyframes loot-shine { from { transform: scale(.96); } to { transform: scale(1.06); } }
+
+@media (max-width: 1120px) {
+	.game-layout { grid-template-columns: 185px minmax(340px, 1fr) 250px; gap: 16px; padding-inline: 20px; }
+	.identity-panel, .inventory-panel, .combat-panel, .actions-panel, .log-panel { padding: 13px; }
+}
+@media (max-width: 860px) {
+	.topbar { padding: 0 18px; }
+	.chapter { display: none; }
+	.game-layout { grid-template-columns: minmax(0, 1fr) 250px; padding: 22px 18px; }
+	.left-rail { display: none; }
+	.play-area { grid-column: 1; }
+	.right-rail { grid-column: 2; grid-row: 1; }
+	.map-panel { height: 392px; min-height: 392px; }
+	.game-viewport { height: 314px; flex-basis: 314px; }
+}
+@media (max-width: 620px) {
+	.topbar { height: 58px; padding: 0 13px; }
+	.brand-sigil { width: 30px; height: 30px; }
+	.brand-name { font-size: 13px; }
+	.save-indicator { font-size: 0; }
+	.topbar-actions { gap: 10px; }
+	.game-layout { display: flex; flex-direction: column; gap: 18px; padding: 18px 12px 26px; }
+	.right-rail { display: grid; grid-template-columns: 1fr; gap: 14px; }
+	.play-heading h2 { font-size: 20px; }
+	.map-panel { height: 352px; min-height: 352px; }
+	.game-viewport { height: 274px; flex-basis: 274px; }
+	.map-topline, .map-bottomline { padding-inline: 9px; font-size: 7px; }
+	.map-hint { display: none; }
+	.creation-overlay { inset: 58px 0 0; padding: 12px; }
+	.creation-panel { padding: 22px 18px 18px; }
+	.loot-overlay { inset: 58px 0 0; padding: 12px; }
+	.loot-panel { padding: 22px 18px 17px; }
+	.creation-panel h2 { font-size: 25px; }
+}
