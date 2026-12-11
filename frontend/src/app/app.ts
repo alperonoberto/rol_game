@@ -92,6 +92,7 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
   protected readonly newRecord = signal(false);
   protected readonly muted = signal(sound.muted);
   protected readonly showHelp = signal(false);
+  protected readonly confirmAbandon = signal(false);
 
   protected readonly player = computed(() => this.gameState()?.player ?? null);
   protected readonly floor = computed(() => this.gameState()?.floor ?? 1);
@@ -266,9 +267,17 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
     this.beginJourney();
   }
 
-  protected startNewCharacter(): void {
+  protected requestNewCharacter(): void {
     const s = this.gameState();
-    if (s && s.status === 'active' && s.floor > 1 && !confirm('¿Abandonar esta partida y crear otro personaje?')) return;
+    if (s && s.status === 'active' && (s.floor > 1 || s.player.level > 1)) {
+      this.confirmAbandon.set(true);
+      return;
+    }
+    this.startNewCharacter();
+  }
+
+  protected startNewCharacter(): void {
+    this.confirmAbandon.set(false);
     this.walkTarget = null;
     this.gameState.set(null);
     this.targetId.set(null);

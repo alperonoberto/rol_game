@@ -9,7 +9,7 @@
       <span class="record-chip" title="Tu mejor partida">RÉCORD <b>PROF. {{ record().bestFloor }}</b> · {{ record().bestScore }} PTS</span>
       <button class="icon-button" type="button" [title]="muted() ? 'Activar sonido' : 'Silenciar'" [attr.aria-label]="muted() ? 'Activar sonido' : 'Silenciar'" (click)="toggleMute()">{{ muted() ? '♪̸' : '♪' }}</button>
       <button class="icon-button" type="button" title="Controles" aria-label="Controles" (click)="showHelp.set(!showHelp())">?</button>
-      <button class="icon-button" type="button" title="Crear otro personaje" aria-label="Crear otro personaje" (click)="startNewCharacter()">+</button>
+      <button class="icon-button" type="button" title="Crear otro personaje" aria-label="Crear otro personaje" (click)="requestNewCharacter()">+</button>
     </div>
   </header>
 
@@ -172,6 +172,18 @@
           <li>Al subir de nivel eliges una bendición entre tres. Si mueres, la partida termina: intenta batir tu récord.</li>
         </ul>
         <button class="loot-equip" type="button" (click)="showHelp.set(false)">ENTENDIDO <span>→</span></button>
+      </section>
+    </div>
+  }
+
+  @if (confirmAbandon()) {
+    <div class="modal-overlay" (click)="confirmAbandon.set(false)">
+      <section class="modal-panel help-panel" (click)="$event.stopPropagation()">
+        <div class="eyebrow">ABANDONAR</div>
+        <h2>¿Dejar atrás esta vigilia?</h2>
+        <p class="creation-copy">Perderás la partida en curso (profundidad {{ floor() }}).</p>
+        <button class="loot-equip" type="button" (click)="startNewCharacter()">SÍ, CREAR OTRO PERSONAJE <span>→</span></button>
+        <button class="loot-discard" type="button" (click)="confirmAbandon.set(false)">SEGUIR JUGANDO</button>
       </section>
     </div>
   }
