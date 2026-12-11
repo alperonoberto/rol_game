@@ -1,13 +1,14 @@
-<div class="app-shell">
+<div class="app-shell" [class.low-health]="lowHealth()">
   <header class="topbar">
     <a class="brand" href="/" aria-label="Umbra, inicio">
       <span class="brand-sigil">U</span>
       <span class="brand-name">UMBRA<small>LA ÚLTIMA VIGILIA</small></span>
     </a>
-    <div class="chapter"><span class="status-light"></span> CAPÍTULO I <span class="chapter-rule"></span> LAS CRIPTAS DE ALDREN
-    </div>
+    <div class="chapter"><span class="status-light"></span> CAPÍTULO {{ regionIndex() }} <span class="chapter-rule"></span> {{ region() | uppercase }}</div>
     <div class="topbar-actions">
-      <span class="save-indicator"><span class="save-dot"></span> PARTIDA LOCAL</span>
+      <span class="record-chip" title="Tu mejor partida">RÉCORD <b>PROF. {{ record().bestFloor }}</b> · {{ record().bestScore }} PTS</span>
+      <button class="icon-button" type="button" [title]="muted() ? 'Activar sonido' : 'Silenciar'" [attr.aria-label]="muted() ? 'Activar sonido' : 'Silenciar'" (click)="toggleMute()">{{ muted() ? '♪̸' : '♪' }}</button>
+      <button class="icon-button" type="button" title="Controles" aria-label="Controles" (click)="showHelp.set(!showHelp())">?</button>
       <button class="icon-button" type="button" title="Crear otro personaje" aria-label="Crear otro personaje" (click)="startNewCharacter()">+</button>
     </div>
   </header>
@@ -17,15 +18,18 @@
       <section class="identity-panel">
         <div class="eyebrow">VIAJERO</div>
         @if (player(); as hero) {
-          <div class="hero-mark" [attr.data-class]="hero.class">{{ hero.class === 'caballero' ? 'K' : hero.class === 'mago' ? 'M' : 'B' }}</div>
+          <div class="hero-portrait" [attr.data-class]="hero.class"><img [src]="heroSprite()" alt=""></div>
           <h1>{{ hero.name }}</h1>
-          <p class="hero-class">{{ hero.class }}</p>
-          <div class="level-line"><span>NIVEL {{ hero.level }}</span><span>{{ hero.xp }} / 100 XP</span></div>
-          <div class="xp-track"><span [style.width.%]="hero.xp"></span></div>
+          <p class="hero-class">{{ classInfo[hero.class].name }} · nivel {{ hero.level }}</p>
+          <div class="level-line"><span>EXPERIENCIA</span><span>{{ hero.xp }} / {{ xpNeeded() }}</span></div>
+          <div class="xp-track"><span [style.width.%]="xpPercent()"></span></div>
           <dl class="hero-stats">
             <div><dt>ATAQUE</dt><dd>{{ hero.attack }}</dd></div>
             <div><dt>ARMADURA</dt><dd>{{ hero.armor }}</dd></div>
-            <div><dt>ORO</dt><dd class="gold-value" [class.coin-bump]="coinAnimating()"><span class="coin-icon">◈</span>{{ displayedGold() }}<span class="coin-gain" [class.visible]="coinAnimating()">+{{ rewardGold() }}</span></dd></div>
+            <div><dt>CRÍTICO</dt><dd>{{ percentOf(hero.crit) }}</dd></div>
+            <div><dt>ESQUIVA</dt><dd>{{ percentOf(hero.dodge) }}</dd></div>
+            <div class="gold-cell"><dt>ORO</dt><dd class="gold-value"><span class="coin-icon">◈</span>{{ hero.gold }}</dd></div>
+            <div><dt>PÓCIMAS</dt><dd class="potion-value">{{ hero.potions }}</dd></div>
           </dl>
         } @else {
           <div class="empty-hero"><span>?</span><p>Aún no hay nadie<br>en esta vigilia.</p></div>
@@ -33,39 +37,60 @@
       </section>
 
       <section class="inventory-panel">
-        <div class="panel-heading"><span>EQUIPAMIENTO</span><span class="muted-count">{{ player()?.potions ?? 0 }} PÓCIMAS</span></div>
+        <div class="panel-heading"><span>EQUIPO</span></div>
         <div class="equipment-list">
-          @for (item of equippedItems(); track item.id) {
-            <div class="equipment-item" [attr.data-rarity]="item.rarity">
-              <i>{{ item.slot === 'weapon' ? '†' : '▧' }}</i>
-              <span><b>{{ item.name }}</b><small>{{ item.rarity }}</small></span>
-              <em>+{{ item.slot === 'weapon' ? item.attackBonus : item.armorBonus }}</em>
-            </div>
+          @for (slot of slots; track slot) {
+            @if (equipped(slot); as item) {
+              <div class="equipment-item" [attr.data-rarity]="item.rarity" [title]="describe(item)">
+                <i>{{ slot === 'weapon' ? '†' : slot === 'armor' ? '▣' : '◇' }}</i>
+                <span><b>{{ item.name }}</b><small>{{ describe(item) }}</small></span>
+              </div>
+            } @else {
+              <div class="equipment-item empty-slot"><i>{{ slot === 'charm' ? '◇' : '·' }}</i><span><b>{{ slotLabel[slot] }}</b><small>Vacío</small></span></div>
+            }
           }
         </div>
-        <div class="inventory-slot potion-slot" title="Pociones"><span>!</span><small>PÓCIMAS ×{{ player()?.potions ?? 0 }}</small></div>
       </section>
 
-      <div class="rail-note"><span class="note-mark">*</span><p>«La piedra recuerda cada nombre que la sangre olvida.»</p><small>FRAGMENTO DE LAS CRÓNICAS</small></div>
+      @if (uniquePerks().length) {
+        <section class="perks-panel">
+          <div class="panel-heading"><span>BENDICIONES</span><span class="muted-count">{{ player()?.perks?.length }}</span></div>
+          <div class="perk-chips">
+            @for (perk of uniquePerks(); track perk) {
+              <span class="perk-chip" [title]="perkInfo[perk].name + ': ' + perkInfo[perk].description">{{ perkInfo[perk].icon }}@if (perkCount(perk) > 1) {<sub>×{{ perkCount(perk) }}</sub>}</span>
+            }
+          </div>
+        </section>
+      }
+
+      <div class="rail-note"><span class="note-mark">*</span><p>{{ quote }}</p><small>FRAGMENTO DE LAS CRÓNICAS</small></div>
     </aside>
 
     <section class="play-area">
       <div class="play-heading">
-        <div><div class="eyebrow">EXPLORACIÓN · ZONA 01</div><h2>Umbral de piedra</h2></div>
-        <div class="depth-marker"><span>PROFUNDIDAD</span><b>03</b></div>
+        <div><div class="eyebrow">{{ isBossFloor() ? 'GUARIDA DEL JEFE' : 'EXPLORACIÓN' }} · {{ region() | uppercase }}</div><h2>{{ isBossFloor() ? 'El trono de hueso' : onStairs() ? 'Ante la escalera' : 'Las profundidades' }}</h2></div>
+        <div class="depth-marker"><span>PROFUNDIDAD</span><b [class.boss]="isBossFloor()">{{ floor() < 10 ? '0' + floor() : floor() }}</b></div>
       </div>
 
-      <section class="map-panel" aria-label="Mapa isométrico">
-        <div class="map-topline"><span><i></i> CRIPTA INFERIOR</span><span>7 × 7 <b>·</b> TURNO {{ gameState()?.turn ?? 1 }}</span></div>
-        <div #gameViewport class="game-viewport" aria-label="Tablero. Pulsa una casilla vecina para moverte."></div>
-        <div class="map-bottomline"><span><b class="map-key player-key">@</b> {{ player()?.name ?? 'VIAJERO' }}</span><span><b class="map-key enemy-key">x</b> GUARDIÁN HUECO</span><span class="map-hint">CASILLA VECINA · PUERTA CERRADA: ABRIR</span></div>
+      <section class="map-panel" aria-label="Mazmorra isométrica">
+        <div class="map-topline"><span><i></i> {{ gameState() ? (visibleEnemies().length ? visibleEnemies().length + ' ENEMIGO' + (visibleEnemies().length > 1 ? 'S' : '') + ' A LA VISTA' : 'SILENCIO EN LA CRIPTA') : 'CRIPTA INFERIOR' }}</span><span>TURNO {{ gameState()?.turn ?? 1 }} <b>·</b> {{ score() }} PTS</span></div>
+        <div class="viewport-wrap">
+          <div #gameViewport class="game-viewport" aria-label="Tablero. Pulsa una casilla para caminar, un enemigo para atacarlo."></div>
+          @if (banner(); as b) {
+            <div class="floor-banner" [class.danger]="b.danger"><b>{{ b.title }}</b><span>{{ b.subtitle }}</span></div>
+          }
+          @if (onStairs() && status() === 'active') {
+            <button class="stairs-cta" type="button" (click)="doDescend()">DESCENDER <kbd>E</kbd></button>
+          }
+        </div>
+        <div class="map-bottomline"><span class="map-hint">CLIC: CAMINAR / ATACAR · WASD O FLECHAS · 1 ATACAR · 2 HABILIDAD · 3 POCIÓN · ESPACIO ESPERAR · TAB OBJETIVO</span></div>
       </section>
 
-      <section class="log-panel" aria-label="Registro de combate">
-        <div class="panel-heading"><span>REGISTRO</span><span class="muted-count">TURNO {{ gameState()?.turn ?? 1 }}</span></div>
+      <section class="log-panel" aria-label="Registro">
+        <div class="panel-heading"><span>CRÓNICA</span><span class="muted-count">TURNO {{ gameState()?.turn ?? 1 }}</span></div>
         <div class="log-lines">
           @for (entry of gameLog(); track $index) {
-            <p><span class="log-arrow">›</span> {{ entry }}</p>
+            <p [attr.data-tone]="entry.tone"><span class="log-arrow">›</span> {{ entry.text }}</p>
           }
           @if (!gameState()) { <p class="muted-log">La cripta aguarda a su próximo viajero.</p> }
         </div>
@@ -74,70 +99,105 @@
 
     <aside class="right-rail">
       <section class="combat-panel">
-        <div class="panel-heading"><span>ENCUENTRO</span><span class="encounter-mark">I</span></div>
-        <div class="enemy-card">
-          <div class="enemy-glyph" [class.unseen]="!enemyVisible()">{{ enemyVisible() ? 'x' : '?' }}</div>
-          <div class="enemy-title"><h3>{{ enemyVisible() ? enemy()?.name : 'Presencia velada' }}</h3><span>{{ !enemyVisible() ? 'FUERA DE VISTA' : combatStatus() === 'victory' ? 'DERROTADO' : combatStatus() === 'defeat' ? 'TE HA VENCIDO' : 'NO MUERTO · ÉLITE' }}</span></div>
-        </div>
-        <div class="bar-label"><span>{{ enemyVisible() ? 'SALUD' : 'SEÑAL' }}</span><b>@if (enemyVisible()) { {{ enemy()?.hp }} <i>/ {{ enemy()?.maxHp }}</i> } @else { ??? }</b></div>
-        <div class="health-track enemy-track" [class.hidden-track]="!enemyVisible()"><span [style.width.%]="enemyVisible() ? enemyHealth() : 0"></span></div>
+        <div class="panel-heading"><span>ENCUENTRO</span><span class="encounter-mark">{{ visibleEnemies().length }}</span></div>
+        @if (focusEnemy(); as foe) {
+          <div class="enemy-card" [class.boss]="foe.kind === 'guardian'" [class.elite]="foe.elite">
+            <div class="enemy-portrait"><img [src]="focusSprite()" alt=""></div>
+            <div class="enemy-title">
+              <h3>{{ foe.name }}</h3>
+              <span>{{ enemyEpithet(foe) }}</span>
+              <small>ATQ {{ foe.attack }} · ARM {{ foe.armor }}{{ foe.range > 1 ? ' · ALCANCE ' + foe.range : '' }}{{ foe.stunned ? ' · ATURDIDO' : '' }}</small>
+            </div>
+          </div>
+          <div class="bar-label"><span>SALUD</span><b>{{ foe.hp }} <i>/ {{ foe.maxHp }}</i></b></div>
+          <div class="health-track enemy-track"><span [style.width.%]="enemyHealth()"></span></div>
+          <p class="range-note" [class.ok]="focusInRange()">{{ focusInRange() ? 'A tu alcance' : 'Fuera de alcance: acércate' }}</p>
+          @if (visibleEnemies().length > 1) {
+            <div class="enemy-tabs">
+              @for (enemy of visibleEnemies(); track enemy.id) {
+                <button type="button" [class.selected]="enemy.id === foe.id" (click)="selectTarget(enemy)" [title]="enemy.name">{{ enemy.kind === 'guardian' ? '☠' : enemy.name.charAt(0) }}</button>
+              }
+            </div>
+          }
+        } @else {
+          <div class="enemy-card calm">
+            <div class="enemy-portrait unseen">?</div>
+            <div class="enemy-title"><h3>Nada a la vista</h3><span>{{ gameState() ? 'EXPLORA Y BUSCA LA ESCALERA' : '—' }}</span></div>
+          </div>
+        }
 
         <div class="versus-divider"><span>VS</span></div>
 
         <div class="bar-label"><span>{{ player()?.name ?? 'VIAJERO' }}</span><b>{{ player()?.hp ?? 0 }} <i>/ {{ player()?.maxHp ?? 0 }}</i></b></div>
-        <div class="health-track"><span [style.width.%]="playerHealth()"></span></div>
+        <div class="health-track player-track" [class.danger]="lowHealth()"><span [style.width.%]="playerHealth()"></span></div>
         <div class="resource-line"><span>ENERGÍA</span><span class="mana-pips">@for (pip of manaPips(); track pip) { <i [class.filled]="pip <= (player()?.mana ?? 0)"></i> }</span><b>{{ player()?.mana ?? 0 }}</b></div>
+        @if (player()?.guard) { <p class="guard-note">▣ En guardia: el próximo golpe se reduce</p> }
       </section>
 
       <section class="actions-panel">
-        <div class="panel-heading"><span>ACCIONES</span><span class="muted-count">TURNO {{ gameState()?.turn ?? 1 }}</span></div>
-        @if (combatStatus() === 'active' && player()) {
-          <button class="action-button primary-action" type="button" (click)="act('attack')" [disabled]="animating() || !enemyVisible()">
-            <span class="action-key">A</span><span class="action-copy"><b>Atacar</b><small>Golpe básico</small></span><span class="action-cost">LIBRE</span>
+        <div class="panel-heading"><span>ACCIONES</span><span class="muted-count">{{ busy() ? '…' : 'TU TURNO' }}</span></div>
+        @if (status() === 'active' && player(); as hero) {
+          <button class="action-button primary-action" type="button" (click)="doAttack()" [disabled]="!canAttack()">
+            <span class="action-key">1</span><span class="action-copy"><b>Atacar</b><small>{{ classInfo[hero.class].range > 1 ? 'A distancia · alcance ' + classInfo[hero.class].range : 'Cuerpo a cuerpo' }}</small></span><span class="action-cost">LIBRE</span>
           </button>
-          <button class="action-button" type="button" (click)="act('ability')" [disabled]="animating() || !enemyVisible() || (player()?.mana ?? 0) < (player()?.class === 'mago' ? 4 : 3)">
-            <span class="action-key ability-key">{{ player()?.class === 'mago' ? 'F' : player()?.class === 'bardo' ? 'C' : 'G' }}</span><span class="action-copy"><b>{{ player()?.class === 'mago' ? 'Ascua del vacío' : player()?.class === 'bardo' ? 'Acorde disonante' : 'Golpe de guardia' }}</b><small>Habilidad de clase</small></span><span class="action-cost">{{ player()?.class === 'mago' ? 4 : 3 }} EN</span>
+          <button class="action-button" type="button" (click)="doAbility()" [disabled]="!canAttack() || hero.mana < abilityCost()" [title]="classInfo[hero.class].abilityText">
+            <span class="action-key ability-key">2</span><span class="action-copy"><b>{{ classInfo[hero.class].ability }}</b><small>{{ classInfo[hero.class].abilityText }}</small></span><span class="action-cost">{{ abilityCost() }} EN</span>
           </button>
-          <button class="action-button" type="button" (click)="act('potion')" [disabled]="animating() || (player()?.potions ?? 0) < 1 || player()?.hp === player()?.maxHp">
-            <span class="action-key potion-key">P</span><span class="action-copy"><b>Usar poción</b><small>Recupera salud</small></span><span class="action-cost">×{{ player()?.potions ?? 0 }}</span>
+          <button class="action-button" type="button" (click)="doPotion()" [disabled]="busy() || hero.potions < 1 || hero.hp >= hero.maxHp">
+            <span class="action-key potion-key">3</span><span class="action-copy"><b>Beber poción</b><small>Cura {{ hero.potionPower + floor() * 2 }} de salud</small></span><span class="action-cost">×{{ hero.potions }}</span>
           </button>
-        } @else if (combatStatus() !== 'active' && player()) {
-          <div class="result-stamp" [class.victory]="combatStatus() === 'victory'">{{ combatStatus() === 'victory' ? 'VICTORIA' : 'DERROTA' }}</div>
-          <button class="action-button primary-action" type="button" (click)="restartEncounter()"><span class="action-key">↻</span><span class="action-copy"><b>Volver a intentarlo</b><small>Reiniciar encuentro</small></span></button>
+          <div class="action-row">
+            <button class="action-button small" type="button" (click)="doWait()" [disabled]="busy()"><span class="action-key">␣</span><span class="action-copy"><b>Esperar</b></span></button>
+            <button class="action-button small descend" type="button" (click)="doDescend()" [disabled]="busy() || !onStairs()"><span class="action-key">E</span><span class="action-copy"><b>Descender</b></span></button>
+          </div>
         } @else {
           <div class="awaiting-hero"><span>—</span><p>Elige quién cruzará<br>el umbral.</p></div>
         }
       </section>
 
-      <div class="turn-reminder"><span class="turn-glyph">!</span><p>El guardián responde<br>después de cada acción.</p></div>
+      <div class="turn-reminder"><span class="turn-glyph">!</span><p>Los enemigos actúan tras cada acción tuya. Bajar la escalera cura un 25 % y recarga la energía.</p></div>
     </aside>
   </main>
+
+  @if (showHelp()) {
+    <div class="modal-overlay" (click)="showHelp.set(false)">
+      <section class="modal-panel help-panel" (click)="$event.stopPropagation()">
+        <div class="eyebrow">CÓMO SE JUEGA</div>
+        <h2>Baja todo lo que puedas</h2>
+        <ul class="help-list">
+          <li><kbd>Clic</kbd> en una casilla para caminar hasta ella; en un enemigo para atacarlo.</li>
+          <li><kbd>W A S D</kbd> o flechas: un paso. Choca contra barriles, cofres y puertas para usarlos.</li>
+          <li><kbd>1</kbd> atacar · <kbd>2</kbd> habilidad · <kbd>3</kbd> poción · <kbd>Espacio</kbd> esperar · <kbd>Tab</kbd> cambiar objetivo.</li>
+          <li><kbd>E</kbd> sobre la escalera para descender. Cada 5 pisos aguarda un jefe; cada 3, un mercader.</li>
+          <li>Al subir de nivel eliges una bendición entre tres. Si mueres, la partida termina: intenta batir tu récord.</li>
+        </ul>
+        <button class="loot-equip" type="button" (click)="showHelp.set(false)">ENTENDIDO <span>→</span></button>
+      </section>
+    </div>
+  }
 
   @if (!player()) {
     <div class="creation-overlay">
       <section class="creation-panel" aria-labelledby="creation-title">
-        <div class="creation-preview" aria-label="Previsualización del personaje">
-          <img [src]="selectedClassSprite()" alt="">
-          <img [src]="selectedOutfitSprite()" alt="">
-          <img [src]="selectedTraitSprite()" alt="">
-        </div>
-        <div class="eyebrow">LAS CRIPTAS DE ALDREN · 01</div>
+        <div class="creation-preview" aria-label="Previsualización del personaje"><img [src]="previewSprite()" alt=""></div>
+        <div class="eyebrow">LAS CRIPTAS DE ALDREN</div>
         <h2 id="creation-title">La noche reclama<br>un nombre.</h2>
-        <p class="creation-copy">Elige tu camino. La cripta no hará distinciones.</p>
+        <p class="creation-copy">Una mazmorra infinita. Una sola vida. ¿Hasta dónde bajarás?</p>
         <div class="class-picker" role="group" aria-label="Clase de personaje">
-          @for (entry of classes; track entry.id) {
-            <button type="button" class="class-option" [class.selected]="selectedClass() === entry.id" (click)="chooseClass(entry.id)">
-              <span class="class-mark">{{ entry.mark }}</span><span class="class-name">{{ entry.name }}</span><span class="class-title">{{ entry.title }}</span>
+          @for (cls of classes; track cls) {
+            <button type="button" class="class-option" [class.selected]="selectedClass() === cls" (click)="chooseClass(cls)">
+              <img class="class-sprite" [src]="classSprite(cls)" alt=""><span class="class-name">{{ classInfo[cls].name }}</span><span class="class-title">{{ classInfo[cls].title }}</span>
             </button>
           }
         </div>
-        <p class="class-description">{{ selectedClassInfo().description }}</p>
+        <p class="class-description">{{ classInfo[selectedClass()].description }}</p>
+        <p class="class-ability"><b>{{ classInfo[selectedClass()].ability }}:</b> {{ classInfo[selectedClass()].abilityText }}</p>
         <div class="appearance-group">
           <span class="appearance-label">VESTIMENTA</span>
           <div class="appearance-options" role="group" aria-label="Vestimenta">
             @for (outfit of outfits; track outfit.id) {
               <button type="button" class="outfit-option" [class.selected]="selectedOutfit() === outfit.id" (click)="chooseOutfit(outfit.id)">
-                <i [style.background-color]="outfit.color"></i><span>{{ outfit.name }}</span>
+                <i [style.background-color]="outfitColor(outfit.id)"></i><span>{{ outfit.name }}</span>
               </button>
             }
           </div>
@@ -146,38 +206,96 @@
           <span class="appearance-label">RASGO</span>
           <div class="appearance-options" role="group" aria-label="Rasgo">
             @for (trait of traits; track trait.id) {
-              <button type="button" class="trait-option" [class.selected]="selectedTrait() === trait.id" (click)="chooseTrait(trait.id)">
-                <i>{{ trait.mark }}</i><span>{{ trait.name }}</span>
-              </button>
+              <button type="button" class="trait-option" [class.selected]="selectedTrait() === trait.id" (click)="chooseTrait(trait.id)"><span>{{ trait.name }}</span></button>
             }
           </div>
         </div>
         <label class="name-label" for="hero-name">NOMBRE DEL VIAJERO</label>
         <input id="hero-name" class="name-input" maxlength="18" [value]="heroName()" (input)="updateName($event)" autocomplete="off">
         <button class="begin-button" type="button" (click)="beginJourney()"><span>COMENZAR LA VIGILIA</span><b>→</b></button>
-        <div class="creation-footer"><span>UMBRA</span><span>UNA HISTORIA POR ESCRIBIR</span></div>
+        <div class="creation-footer"><span>RÉCORD: PROFUNDIDAD {{ record().bestFloor }}</span><span>{{ record().runs }} PARTIDAS</span></div>
+      </section>
+    </div>
+  }
+
+  @if (perkChoices(); as choices) {
+    <div class="modal-overlay">
+      <section class="modal-panel perk-panel" aria-labelledby="perk-title">
+        <div class="levelup-burst">✦</div>
+        <div class="eyebrow">NIVEL {{ player()?.level }}</div>
+        <h2 id="perk-title">Elige una bendición</h2>
+        <div class="perk-options">
+          @for (perk of choices; track perk; let i = $index) {
+            <button type="button" class="perk-option" (click)="pickPerk(perk)">
+              <kbd>{{ i + 1 }}</kbd>
+              <span class="perk-icon">{{ perkInfo[perk].icon }}</span>
+              <b>{{ perkInfo[perk].name }}</b>
+              <small>{{ perkInfo[perk].description }}</small>
+              @if (perkCount(perk)) { <em>Ya tienes {{ perkCount(perk) }}</em> }
+            </button>
+          }
+        </div>
       </section>
     </div>
   }
 
   @if (pendingLoot(); as loot) {
-    <div class="loot-overlay">
+    <div class="modal-overlay">
       <section class="loot-panel" [attr.data-rarity]="loot.rarity" aria-labelledby="loot-title">
         <div class="loot-emblem">✦</div>
-        <div class="eyebrow">BOTÍN DEL GUARDIÁN</div>
+        <div class="eyebrow">BOTÍN</div>
         <h2 id="loot-title">{{ loot.name }}</h2>
-        <p class="loot-rarity">{{ loot.rarity }} · {{ loot.slot === 'weapon' ? 'ARMA' : 'ARMADURA' }}</p>
+        <p class="loot-rarity">{{ loot.rarity }} · {{ slotLabel[loot.slot] }}</p>
         <div class="loot-comparison">
-          <div><span>ACTUAL</span><b>{{ equipped(loot.slot)?.name ?? 'Vacío' }}</b><small>+{{ loot.slot === 'weapon' ? equipped(loot.slot)?.attackBonus ?? 0 : equipped(loot.slot)?.armorBonus ?? 0 }} {{ loot.slot === 'weapon' ? 'ATAQUE' : 'ARMADURA' }}</small></div>
+          <div><span>ACTUAL</span><b>{{ equipped(loot.slot)?.name ?? 'Vacío' }}</b><small>{{ describe(equipped(loot.slot)) }}</small></div>
           <span class="comparison-arrow">→</span>
-          <div class="new-item"><span>NUEVO</span><b>{{ loot.name }}</b><small>+{{ loot.slot === 'weapon' ? loot.attackBonus : loot.armorBonus }} {{ loot.slot === 'weapon' ? 'ATAQUE' : 'ARMADURA' }}</small></div>
+          <div class="new-item"><span>NUEVO</span><b>{{ loot.name }}</b><small>{{ describe(loot) }}</small></div>
         </div>
-        @if (lootIsUpgrade()) {
-          <button class="loot-equip" type="button" (click)="equipLoot()">EQUIPAR MEJORA <span>→</span></button>
-        } @else {
-          <p class="loot-not-upgrade">Tu equipo actual es igual o mejor.</p>
-        }
-        <button class="loot-discard" type="button" (click)="discardLoot()">DESCARTAR OBJETO</button>
+        <p class="power-delta" [class.up]="powerDelta(loot) > 0" [class.down]="powerDelta(loot) <= 0">{{ powerDelta(loot) > 0 ? '▲ +' + powerDelta(loot) : '▼ ' + powerDelta(loot) }} de poder</p>
+        <button class="loot-equip" type="button" (click)="equipLoot()">{{ lootIsUpgrade() ? 'EQUIPAR MEJORA' : 'EQUIPAR DE TODOS MODOS' }} <span>→</span></button>
+        <button class="loot-discard" type="button" (click)="discardLoot()">DESMONTAR POR ORO</button>
+      </section>
+    </div>
+  }
+
+  @if (shopOpen() && gameState(); as s) {
+    <div class="modal-overlay">
+      <section class="modal-panel shop-panel" aria-labelledby="shop-title">
+        <div class="shop-head">
+          <img [src]="merchantSprite()" alt="">
+          <div><div class="eyebrow">MERCADER ERRANTE</div><h2 id="shop-title">«Monedas por esperanza»</h2><p class="shop-gold">Tienes <b>◈ {{ s.player.gold }}</b></p></div>
+        </div>
+        <div class="shop-offers">
+          @for (offer of s.shop; track offer.id) {
+            <button type="button" class="shop-offer" [class.sold]="offer.sold" [attr.data-rarity]="offer.item?.rarity" [disabled]="offer.sold || s.player.gold < offer.price" (click)="buy(offer.id)">
+              <span class="offer-copy"><b>{{ offer.name }}</b><small>{{ offer.description }}</small></span>
+              <span class="offer-price">{{ offer.sold ? 'VENDIDO' : '◈ ' + offer.price }}</span>
+            </button>
+          }
+        </div>
+        <button class="loot-discard" type="button" (click)="leaveShop()">SEGUIR EL CAMINO</button>
+      </section>
+    </div>
+  }
+
+  @if (status() === 'defeat' && gameState(); as s) {
+    <div class="modal-overlay defeat-overlay">
+      <section class="modal-panel defeat-panel" aria-labelledby="defeat-title">
+        <div class="eyebrow">FIN DE LA VIGILIA</div>
+        <h2 id="defeat-title">{{ s.player.name }} ha caído</h2>
+        <p class="defeat-sub">en la profundidad {{ s.floor }} · {{ region() }}</p>
+        @if (newRecord()) { <div class="record-badge">✦ ¡NUEVO RÉCORD! ✦</div> }
+        <dl class="run-stats">
+          <div><dt>PUNTUACIÓN</dt><dd>{{ score() }}</dd></div>
+          <div><dt>PROFUNDIDAD</dt><dd>{{ s.floor }}</dd></div>
+          <div><dt>NIVEL</dt><dd>{{ s.player.level }}</dd></div>
+          <div><dt>ENEMIGOS</dt><dd>{{ s.stats.kills }}</dd></div>
+          <div><dt>JEFES</dt><dd>{{ s.stats.bossKills }}</dd></div>
+          <div><dt>ORO</dt><dd>{{ s.stats.goldEarned }}</dd></div>
+        </dl>
+        <p class="defeat-record">Tu mejor marca: profundidad {{ record().bestFloor }} · {{ record().bestScore }} pts</p>
+        <button class="loot-equip" type="button" (click)="retrySameClass()">OTRA VEZ COMO {{ classInfo[s.player.class].name | uppercase }} <span>↻</span></button>
+        <button class="loot-discard" type="button" (click)="startNewCharacter()">CREAR OTRO PERSONAJE</button>
       </section>
     </div>
   }

@@ -1,408 +1,803 @@
 import Phaser from 'phaser';
 import {
-  createFurnitureLayout,
-  Furniture,
+  ActorRef,
+  Enemy,
+  EnemyKind,
+  GameEvent,
   GameState,
-  isVisibleFrom,
-  MAP_SIZE,
-  PlayerAction,
+  isDiscovered,
   PlayerClass,
   Position,
-  revealAround,
-  VISION_RADIUS
+  tileAt,
+  visibleCells
 } from './game-rules';
+import {
+  FloorVariant,
+  PIXEL,
+  renderBolt,
+  renderDoorClosed,
+  renderDoorOpen,
+  renderFloor,
+  renderFog,
+  renderGlow,
+  renderHero,
+  renderHighlight,
+  renderNote,
+  renderPillar,
+  renderShadow,
+  renderSlash,
+  renderSprite,
+  renderSquare,
+  renderStairs,
+  renderWall,
+  TILE_H,
+  TILE_W
+} from './pixel-art';
+import { sound } from './sound';
+
+const ENEMY_SPRITE: Record<EnemyKind, string> = {
+  rata: 'rat', esqueleto: 'skeleton', espectro: 'wraith', necrofago: 'ghoul', guardian: 'guardian'
+};
+const FLOOR_VARIANTS: { key: string; variant: FloorVariant; seed: number; weight: number }[] = [
+  { key: 'floor-0', variant: 'stone', seed: 1, weight: 22 },
+  { key: 'floor-1', variant: 'stone', seed: 2, weight: 22 },
+  { key: 'floor-2', variant: 'stone', seed: 3, weight: 22 },
+  { key: 'floor-3', variant: 'moss', seed: 4, weight: 9 },
+  { key: 'floor-4', variant: 'moss', seed: 5, weight: 6 },
+  { key: 'floor-5', variant: 'crack', seed: 6, weight: 8 },
+  { key: 'floor-6', variant: 'bones', seed: 7, weight: 4 },
+  { key: 'floor-7', variant: 'rune', seed: 8, weight: 2 }
+];
+const TEXT_FONT = '"IBM Plex Mono", "Courier New", monospace';
+
+interface UnitView {
+  container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Image;
+  flash: Phaser.GameObjects.Image;
+  bar?: Phaser.GameObjects.Graphics;
+  stun?: Phaser.GameObjects.Text;
+  aura?: Phaser.GameObjects.Image;
+  hp: number;
+  maxHp: number;
+  position: Position;
+}
+
+export interface SceneCallbacks {
+  onCell: (x: number, y: number) => void;
+}
 
 export class IsometricScene extends Phaser.Scene {
-  private readonly tileWidth = 72;
-  private readonly tileHeight = 38;
-  private tiles!: Phaser.GameObjects.Container;
-  private units!: Phaser.GameObjects.Container;
-  private playerUnit?: Phaser.GameObjects.Container;
-  private enemyUnit?: Phaser.GameObjects.Container;
-  private playerSprite?: Phaser.GameObjects.Image;
-  private playerOutfitSprite?: Phaser.GameObjects.Image;
-  private playerTraitSprite?: Phaser.GameObjects.Image;
-  private enemySprite?: Phaser.GameObjects.Image;
-  private playerClass: PlayerClass = 'caballero';
-  private playerOutfit: GameState['player']['outfit'] = 'acero';
-  private playerTrait: GameState['player']['trait'] = 'cicatriz';
-  private enemyRevealed = false;
-  private enemyFallen = false;
-  private playerPosition: Position = { x: 1, y: 4 };
-  private enemyPosition: Position = { x: 5, y: 2 };
-  private furniture: Furniture[] = createFurnitureLayout();
-  private discovered: Position[] = revealAround([], this.playerPosition);
-  private onCellSelected: (x: number, y: number) => void;
-  private originX = 0;
-  private originY = 0;
+  private state?: GameState;
+  private builtFor = '';
+  private floorLayer!: Phaser.GameObjects.Container;
+  private cellViews = new Map<string, Phaser.GameObjects.Image[]>();
+  private fogViews = new Map<string, Phaser.GameObjects.Image>();
+  private walls: { image: Phaser.GameObjects.Image; x: number; y: number }[] = [];
+  private propViews = new Map<number, Phaser.GameObjects.Image>();
+  private pickupViews = new Map<number, Phaser.GameObjects.Image>();
+  private torchViews: { torch: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; x: number; y: number }[] = [];
+  private enemyViews = new Map<number, UnitView>();
+  private player?: UnitView;
+  private playerLight?: Phaser.GameObjects.Image;
+  private stairsGlow?: Phaser.GameObjects.Image;
+  private hover?: Phaser.GameObjects.Image;
+  private targetMarker?: Phaser.GameObjects.Image;
+  private heroKey = '';
+  private targetId: number | null = null;
+  private busy = false;
 
-  constructor(onCellSelected: (x: number, y: number) => void) {
+  constructor(private readonly callbacks: SceneCallbacks) {
     super({ key: 'IsometricScene' });
-    this.onCellSelected = onCellSelected;
   }
 
-  preload(): void {
-    this.load.svg('tile-moss', 'assets/tiles/floor-moss.svg', { width: 72, height: 38 });
-    this.load.svg('tile-path', 'assets/tiles/floor-path.svg', { width: 72, height: 38 });
-    this.load.svg('tile-fog', 'assets/tiles/floor-fog.svg', { width: 72, height: 38 });
-    this.load.svg('crypt-stone', 'assets/tiles/crypt-stone.svg', { width: 32, height: 40 });
-    this.load.svg('crypt-wall', 'assets/tiles/wall.svg', { width: 72, height: 54 });
-    this.load.svg('crypt-door-closed', 'assets/tiles/door-closed.svg', { width: 48, height: 58 });
-    this.load.svg('crypt-door-open', 'assets/tiles/door-open.svg', { width: 48, height: 58 });
-    this.load.svg('crypt-barrel', 'assets/tiles/barrel.svg', { width: 28, height: 32 });
-    this.load.svg('actor-knight', 'assets/actors/knight.svg', { width: 32, height: 40 });
-    this.load.svg('actor-mage', 'assets/actors/mage.svg', { width: 32, height: 40 });
-    this.load.svg('actor-bard', 'assets/actors/bard.svg', { width: 32, height: 40 });
-    this.load.svg('actor-guardian', 'assets/actors/hollow-guardian.svg', { width: 32, height: 40 });
-    this.load.svg('outfit-acero', 'assets/actors/outfit-acero.svg', { width: 32, height: 40 });
-    this.load.svg('outfit-musgo', 'assets/actors/outfit-musgo.svg', { width: 32, height: 40 });
-    this.load.svg('outfit-granate', 'assets/actors/outfit-granate.svg', { width: 32, height: 40 });
-    this.load.svg('trait-cicatriz', 'assets/actors/trait-cicatriz.svg', { width: 32, height: 40 });
-    this.load.svg('trait-trenza', 'assets/actors/trait-trenza.svg', { width: 32, height: 40 });
-    this.load.svg('trait-diadema', 'assets/actors/trait-diadema.svg', { width: 32, height: 40 });
-    this.load.svg('fx-slash', 'assets/fx/slash.svg', { width: 24, height: 24 });
-    this.load.svg('fx-ember', 'assets/fx/ember.svg', { width: 16, height: 16 });
-    this.load.svg('fx-note', 'assets/fx/note.svg', { width: 16, height: 16 });
-    this.load.svg('fx-soul', 'assets/fx/soul.svg', { width: 16, height: 16 });
-  }
+  // ------------------------------------------------------------ ciclo de vida
 
   create(): void {
-    this.tiles = this.add.container();
-    this.units = this.add.container();
-    this.drawBoard();
-    this.createUnits();
-    this.scale.on(Phaser.Scale.Events.RESIZE, () => {
-      this.drawBoard();
-      this.positionUnits();
-    });
+    this.createTextures();
+    this.floorLayer = this.add.container().setDepth(-100000);
+    this.hover = this.add.image(0, 0, 'hl-hover').setOrigin(0.5, 1).setDepth(-50000).setVisible(false).setAlpha(0.8);
+    this.targetMarker = this.add.image(0, 0, 'hl-target').setOrigin(0.5, 1).setDepth(-49999).setVisible(false);
+    this.tweens.add({ targets: this.targetMarker, alpha: 0.35, duration: 520, yoyo: true, repeat: -1 });
+
+    const vignette = this.textures.createCanvas('vignette', 800, 520);
+    if (vignette) {
+      const ctx = vignette.getContext();
+      const gradient = ctx.createRadialGradient(400, 250, 140, 400, 260, 520);
+      gradient.addColorStop(0, 'rgba(0,0,0,0)');
+      gradient.addColorStop(1, 'rgba(3,5,4,0.92)');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 800, 520);
+      vignette.refresh();
+      this.add.image(0, 0, 'vignette').setOrigin(0).setScrollFactor(0).setDepth(900000);
+    }
+
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      const cell = this.pointerToCell(pointer.x, pointer.y);
-      if (cell) this.onCellSelected(cell.x, cell.y);
+      const cell = this.pointerToCell(pointer.worldX, pointer.worldY);
+      if (cell) this.callbacks.onCell(cell.x, cell.y);
     });
-  }
-
-  setWorld(state?: GameState): void {
-    if (state) {
-      if (state.status !== 'victory') {
-        this.enemyFallen = false;
-        this.enemyUnit?.setAngle(0).setAlpha(1).setScale(1);
-      }
-      this.playerPosition = state.player.position;
-      this.enemyPosition = state.enemy.position;
-      this.playerClass = state.player.class;
-      this.playerOutfit = state.player.outfit;
-      this.playerTrait = state.player.trait;
-      this.enemyRevealed = state.enemyRevealed;
-      this.furniture = state.furniture;
-      this.discovered = state.discovered;
-    } else {
-      this.playerPosition = { x: 1, y: 4 };
-      this.enemyPosition = { x: 5, y: 2 };
-      this.playerClass = 'caballero';
-      this.playerOutfit = 'acero';
-      this.playerTrait = 'cicatriz';
-      this.enemyRevealed = false;
-      this.enemyFallen = false;
-      this.furniture = createFurnitureLayout();
-      this.discovered = revealAround([], this.playerPosition);
-    }
-    this.playerSprite?.setTexture(this.playerTexture());
-    this.playerOutfitSprite?.setTexture(`outfit-${this.playerOutfit}`);
-    this.playerTraitSprite?.setTexture(`trait-${this.playerTrait}`);
-    if (this.tiles) this.drawBoard();
-    this.positionUnits();
-  }
-
-  playEnemyFall(onComplete: () => void): void {
-    if (!this.enemyUnit) {
-      onComplete();
-      return;
-    }
-    this.tweens.add({
-      targets: this.enemyUnit,
-      angle: 78,
-      y: this.enemyUnit.y + 13,
-      alpha: 0,
-      scaleX: 0.78,
-      scaleY: 0.72,
-      duration: 620,
-      ease: 'Quad.easeIn',
-      onComplete: () => {
-        this.enemyFallen = true;
-        this.enemyUnit?.setVisible(false);
-        onComplete();
-      }
-    });
-  }
-
-  playAttackAnimation(playerClass: PlayerClass, action: PlayerAction, onComplete: () => void): void {
-    if (!this.playerUnit || !this.enemyUnit || !this.playerSprite) {
-      onComplete();
-      return;
-    }
-
-    if (playerClass === 'caballero') {
-      const distance = Math.abs(this.playerPosition.x - this.enemyPosition.x) + Math.abs(this.playerPosition.y - this.enemyPosition.y);
-      if (distance > 1) {
-        onComplete();
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      const cell = this.pointerToCell(pointer.worldX, pointer.worldY);
+      if (!cell || !this.state || tileAt(this.state, cell.x, cell.y) !== '.' || !isDiscovered(this.state, cell)) {
+        this.hover?.setVisible(false);
         return;
       }
-      const origin = this.project(this.playerPosition.x, this.playerPosition.y);
-      const target = this.project(this.enemyPosition.x, this.enemyPosition.y);
-      const directionX = target.x - origin.x;
-      const directionY = target.y - origin.y;
-      this.tweens.add({
-        targets: this.playerUnit,
-        x: origin.x + directionX * 0.3,
-        y: origin.y + directionY * 0.3 - 4,
-        duration: 100,
-        yoyo: true,
-        ease: 'Sine.easeInOut',
-        onComplete: () => this.showImpact('fx-slash', action === 'ability', onComplete)
-      });
-      return;
-    }
-
-    const origin = this.project(this.playerPosition.x, this.playerPosition.y);
-    const target = this.project(this.enemyPosition.x, this.enemyPosition.y);
-    const projectile = this.add.image(origin.x, origin.y - 27, playerClass === 'mago' ? 'fx-ember' : 'fx-note')
-      .setDisplaySize(18, 18)
-      .setDepth(origin.y + 3);
-    const scale = action === 'ability' ? 1.8 : 1.25;
-    this.tweens.add({
-      targets: projectile,
-      x: target.x,
-      y: target.y - 25,
-      scaleX: scale,
-      scaleY: scale,
-      duration: 220,
-      ease: 'Quad.easeIn',
-      onComplete: () => {
-        projectile.destroy();
-        this.showImpact(playerClass === 'mago' ? 'fx-ember' : 'fx-note', action === 'ability', onComplete);
-      }
+      const p = this.project(cell.x, cell.y);
+      this.hover?.setPosition(p.x, p.y + TILE_H / 2).setVisible(true);
     });
+    this.input.on('gameout', () => this.hover?.setVisible(false));
+
+    if (this.state) this.sync(this.state);
   }
 
-  playEnemyAttackAnimation(onComplete: () => void): void {
-    if (!this.enemyUnit || !this.playerUnit) {
-      onComplete();
+  private createTextures(): void {
+    const add = (key: string, canvas: HTMLCanvasElement) => {
+      if (!this.textures.exists(key)) this.textures.addCanvas(key, canvas);
+    };
+    for (const f of FLOOR_VARIANTS) add(f.key, renderFloor(f.variant, f.seed));
+    for (let i = 0; i < 3; i++) add(`wall-${i}`, renderWall(i + 10));
+    add('fog', renderFog());
+    add('door-closed', renderDoorClosed());
+    add('door-open', renderDoorOpen());
+    add('stairs', renderStairs());
+    add('pillar', renderPillar());
+    add('shadow', renderShadow());
+    add('hl-hover', renderHighlight('#d9cf9f'));
+    add('hl-target', renderHighlight('#ff5a4a'));
+    add('glow-warm', renderGlow('rgba(255,170,90,0.55)'));
+    add('glow-cold', renderGlow('rgba(110,230,215,0.5)'));
+    add('glow-red', renderGlow('rgba(255,60,50,0.55)'));
+    add('glow-gold', renderGlow('rgba(255,220,120,0.8)'));
+    add('slash', renderSlash());
+    add('bolt-arcane', renderBolt('#63e0d4', '#2c8f9a'));
+    add('bolt-ghost', renderBolt('#b8a2ff', '#5c44b0'));
+    add('note', renderNote());
+    for (const [key, color] of Object.entries({ white: '#ffffff', gold: '#f0c75a', bone: '#ece2c8', wood: '#8f5e38', red: '#c0392b', cyan: '#63e0d4', dust: '#7d847f', green: '#8fd47a', purple: '#a98cff' })) {
+      add(`px-${key}`, renderSquare(color, PIXEL));
+    }
+    for (const name of ['chest', 'chest_open', 'barrel', 'potion', 'coins', 'torch', 'merchant']) add(`spr-${name}`, renderSprite(name));
+    for (const [kind, sprite] of Object.entries(ENEMY_SPRITE)) {
+      add(`enemy-${kind}`, renderSprite(sprite));
+      add(`enemy-${kind}-flash`, renderSprite(sprite, { silhouette: '#ffffff' }));
+    }
+  }
+
+  // ------------------------------------------------------------ API pública
+
+  setTarget(id: number | null): void {
+    this.targetId = id;
+    this.updateTargetMarker();
+  }
+
+  /** Sincroniza la vista con el estado sin animaciones. */
+  sync(state: GameState | undefined): void {
+    this.state = state;
+    if (!this.floorLayer) return;
+    if (!state) {
+      this.clearWorld();
       return;
     }
-    if (!this.isVisible(this.enemyPosition)) {
-      const player = this.project(this.playerPosition.x, this.playerPosition.y);
-      const omen = this.add.image(player.x + 20, player.y - 30, 'fx-soul')
-        .setDisplaySize(17, 17)
-        .setDepth(player.y + 3);
-      this.tweens.add({
-        targets: omen,
-        x: player.x + 27,
-        y: player.y - 38,
-        alpha: 0,
-        duration: 170,
-        onComplete: () => omen.destroy()
-      });
-      this.flashPlayer(onComplete);
+    const buildKey = `${state.floor}:${state.width}:${state.tiles.length}:${state.player.name}:${state.version}:${state.tiles.slice(0, 40)}`;
+    if (buildKey !== this.builtFor) {
+      this.buildWorld(state);
+      this.builtFor = buildKey;
+      const p = this.project(state.player.position.x, state.player.position.y);
+      this.cameras.main.centerOn(p.x, p.y);
+    }
+    this.ensureHero(state);
+    this.syncProps(state);
+    this.syncPickups(state);
+    this.syncEnemies(state);
+    this.placeUnit(this.player!, state.player.position);
+    this.player!.position = { ...state.player.position };
+    this.updateVisibility(state);
+    this.updateTargetMarker();
+  }
+
+  /** Reproduce los eventos de un turno y después sincroniza con el estado final. */
+  async play(events: GameEvent[], final: GameState): Promise<void> {
+    if (!this.player || !events.length) {
+      this.sync(final);
       return;
     }
-    const enemy = this.project(this.enemyPosition.x, this.enemyPosition.y);
-    const player = this.project(this.playerPosition.x, this.playerPosition.y);
-    const directionX = player.x - enemy.x;
-    const directionY = player.y - enemy.y;
-    this.tweens.add({
-      targets: this.enemyUnit,
-      x: enemy.x + directionX * 0.08,
-      y: enemy.y + directionY * 0.08 - 3,
-      duration: 85,
-      yoyo: true,
-      ease: 'Sine.easeInOut',
-      onComplete: () => {
-        const projectile = this.add.image(enemy.x, enemy.y - 27, 'fx-soul')
-          .setDisplaySize(18, 18)
-          .setDepth(enemy.y + 3);
-        this.tweens.add({
-          targets: projectile,
-          x: player.x,
-          y: player.y - 25,
-          scaleX: 1.4,
-          scaleY: 1.4,
-          duration: 200,
-          ease: 'Quad.easeIn',
-          onComplete: () => {
-            projectile.destroy();
-            this.flashPlayer(onComplete);
+    this.busy = true;
+    try {
+      for (let i = 0; i < events.length; i++) {
+        const event = events[i];
+        if (event.type === 'move' && event.actor !== 'player') {
+          const batch: Promise<void>[] = [];
+          while (i < events.length && events[i].type === 'move' && (events[i] as { actor: ActorRef }).actor !== 'player') {
+            batch.push(this.animateMove(events[i] as Extract<GameEvent, { type: 'move' }>));
+            i++;
           }
+          i--;
+          await Promise.all(batch);
+          continue;
+        }
+        await this.playEvent(event, events[i + 1]);
+      }
+    } finally {
+      this.busy = false;
+    }
+    this.sync(final);
+  }
+
+  isBusy(): boolean {
+    return this.busy;
+  }
+
+  // ------------------------------------------------------------ construcción del mundo
+
+  private clearWorld(): void {
+    this.floorLayer.removeAll(true);
+    for (const imgs of this.cellViews.values()) imgs.forEach((i) => i.destroy());
+    for (const fog of this.fogViews.values()) fog.destroy();
+    this.walls.forEach((w) => w.image.destroy());
+    this.propViews.forEach((p) => p.destroy());
+    this.pickupViews.forEach((p) => p.destroy());
+    this.torchViews.forEach((t) => { t.torch.destroy(); t.glow.destroy(); });
+    this.enemyViews.forEach((e) => e.container.destroy());
+    this.player?.container.destroy();
+    this.playerLight?.destroy();
+    this.stairsGlow?.destroy();
+    this.cellViews.clear();
+    this.fogViews.clear();
+    this.walls = [];
+    this.propViews.clear();
+    this.pickupViews.clear();
+    this.torchViews = [];
+    this.enemyViews.clear();
+    this.player = undefined;
+    this.playerLight = undefined;
+    this.stairsGlow = undefined;
+    this.heroKey = '';
+    this.builtFor = '';
+  }
+
+  private buildWorld(state: GameState): void {
+    this.clearWorld();
+    const totalWeight = FLOOR_VARIANTS.reduce((s, f) => s + f.weight, 0);
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        const tile = tileAt(state, x, y);
+        if (tile === ' ') continue;
+        const p = this.project(x, y);
+        const k = `${x},${y}`;
+        if (tile === '.') {
+          let roll = cellHash(x, y, state.floor) * totalWeight;
+          let variant = FLOOR_VARIANTS[0];
+          for (const f of FLOOR_VARIANTS) { roll -= f.weight; if (roll <= 0) { variant = f; break; } }
+          const floor = this.add.image(p.x, p.y + TILE_H / 2, variant.key).setOrigin(0.5, 1);
+          this.floorLayer.add(floor);
+          this.cellViews.set(k, [floor]);
+          const fog = this.add.image(p.x, p.y + TILE_H / 2, 'fog').setOrigin(0.5, 1).setDepth(-40000);
+          this.fogViews.set(k, fog);
+        } else {
+          const wall = this.add.image(p.x, p.y + TILE_H / 2, `wall-${Math.floor(cellHash(x, y, 3) * 3)}`).setOrigin(0.5, 1).setDepth(p.y + TILE_H / 2);
+          this.walls.push({ image: wall, x, y });
+          this.cellViews.set(k, [wall]);
+        }
+      }
+    }
+    for (const t of state.torches) {
+      const p = this.project(t.x, t.y);
+      const torch = this.add.image(p.x + 10, p.y - 18, 'spr-torch').setOrigin(0.5, 1).setDepth(p.y + TILE_H / 2 + 1);
+      const glow = this.add.image(p.x + 6, p.y - 40, 'glow-warm').setBlendMode(Phaser.BlendModes.ADD).setDepth(p.y + TILE_H / 2 + 2).setScale(1.3);
+      this.tweens.add({ targets: glow, alpha: { from: 0.75, to: 1 }, scale: { from: 1.22, to: 1.38 }, duration: 160 + Math.random() * 140, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      this.torchViews.push({ torch, glow, x: t.x, y: t.y });
+    }
+    this.playerLight = this.add.image(0, 0, 'glow-warm').setBlendMode(Phaser.BlendModes.ADD).setScale(2.6).setAlpha(0.32).setDepth(-30000);
+    this.tweens.add({ targets: this.playerLight, alpha: 0.4, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+  }
+
+  private ensureHero(state: GameState): void {
+    const { class: cls, outfit, trait } = state.player;
+    const key = `hero-${cls}-${outfit}-${trait}`;
+    if (!this.textures.exists(key)) {
+      this.textures.addCanvas(key, renderHero(cls, outfit, trait));
+      this.textures.addCanvas(`${key}-flash`, renderHero(cls, outfit, trait, PIXEL, '#ffffff'));
+    }
+    if (!this.player) {
+      this.player = this.createUnit(key, false);
+      this.cameras.main.startFollow(this.player.container, true, 0.14, 0.14, 0, 20);
+    } else if (this.heroKey !== key) {
+      this.player.sprite.setTexture(key);
+      this.player.flash.setTexture(`${key}-flash`);
+    }
+    this.heroKey = key;
+    this.player.hp = state.player.hp;
+    this.player.maxHp = state.player.maxHp;
+  }
+
+  private createUnit(texture: string, withBar: boolean, elite = false, boss = false): UnitView {
+    const shadow = this.add.image(0, 2, 'shadow').setAlpha(0.45).setScale(boss ? 1.6 : 1);
+    const sprite = this.add.image(0, 6, texture).setOrigin(0.5, 1);
+    const flash = this.add.image(0, 6, `${texture}-flash`).setOrigin(0.5, 1).setAlpha(0);
+    const children: Phaser.GameObjects.GameObject[] = [shadow];
+    let aura: Phaser.GameObjects.Image | undefined;
+    if (elite || boss) {
+      aura = this.add.image(0, -20, 'glow-red').setBlendMode(Phaser.BlendModes.ADD).setScale(boss ? 1.3 : 0.75).setAlpha(0.7);
+      this.tweens.add({ targets: aura, alpha: 0.35, duration: 700, yoyo: true, repeat: -1 });
+      children.push(aura);
+    }
+    children.push(sprite, flash);
+    const scale = boss ? 1.5 : elite ? 1.12 : 1;
+    sprite.setScale(scale);
+    flash.setScale(scale);
+    let bar: Phaser.GameObjects.Graphics | undefined;
+    if (withBar) {
+      bar = this.add.graphics();
+      children.push(bar);
+    }
+    const container = this.add.container(0, 0, children);
+    // Respiración: un leve estiramiento vertical da vida a los personajes quietos.
+    this.tweens.add({ targets: [sprite, flash], scaleY: scale * 1.045, duration: 620 + Math.random() * 240, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    return { container, sprite, flash, bar, aura, hp: 1, maxHp: 1, position: { x: 0, y: 0 } };
+  }
+
+  private syncEnemies(state: GameState): void {
+    const alive = new Set(state.enemies.map((e) => e.id));
+    for (const [id, view] of this.enemyViews) {
+      if (!alive.has(id)) { view.container.destroy(); this.enemyViews.delete(id); }
+    }
+    for (const enemy of state.enemies) {
+      let view = this.enemyViews.get(enemy.id);
+      if (!view) {
+        view = this.createUnit(`enemy-${enemy.kind}`, true, enemy.elite, enemy.kind === 'guardian');
+        this.enemyViews.set(enemy.id, view);
+      }
+      view.hp = enemy.hp;
+      view.maxHp = enemy.maxHp;
+      view.position = { ...enemy.position };
+      this.placeUnit(view, enemy.position);
+      this.drawBar(view, enemy);
+      this.setStun(view, enemy.stunned > 0);
+    }
+  }
+
+  private drawBar(view: UnitView, enemy?: Enemy): void {
+    if (!view.bar) return;
+    const boss = enemy?.kind === 'guardian';
+    const width = boss ? 54 : 30;
+    const top = boss ? -96 : -66;
+    const ratio = Math.max(0, view.hp / view.maxHp);
+    view.bar.clear();
+    if (ratio >= 1 && !boss) return;
+    view.bar.fillStyle(0x0b0d0c, 0.9).fillRect(-width / 2 - 2, top - 2, width + 4, 8);
+    view.bar.fillStyle(0x3a1f22, 1).fillRect(-width / 2, top, width, 4);
+    view.bar.fillStyle(ratio > 0.5 ? 0xd65a4a : ratio > 0.25 ? 0xe08a3a : 0xffcf4a, 1).fillRect(-width / 2, top, Math.round(width * ratio), 4);
+  }
+
+  private setStun(view: UnitView, stunned: boolean): void {
+    if (stunned && !view.stun) {
+      view.stun = this.add.text(0, -74, '✶ ✶', { fontFamily: TEXT_FONT, fontSize: '12px', color: '#f0c75a', stroke: '#17121a', strokeThickness: 3 }).setOrigin(0.5);
+      view.container.add(view.stun);
+      this.tweens.add({ targets: view.stun, angle: { from: -8, to: 8 }, duration: 300, yoyo: true, repeat: -1 });
+    } else if (!stunned && view.stun) {
+      view.stun.destroy();
+      view.stun = undefined;
+    }
+  }
+
+  private syncProps(state: GameState): void {
+    const present = new Set(state.props.map((p) => p.id));
+    for (const [id, view] of this.propViews) {
+      if (!present.has(id)) { view.destroy(); this.propViews.delete(id); }
+    }
+    for (const prop of state.props) {
+      const p = this.project(prop.x, prop.y);
+      const base = p.y + TILE_H / 2;
+      let view = this.propViews.get(prop.id);
+      const texture = prop.kind === 'door' ? (prop.open ? 'door-open' : 'door-closed')
+        : prop.kind === 'chest' ? (prop.open ? 'spr-chest_open' : 'spr-chest')
+        : prop.kind === 'barrel' ? 'spr-barrel'
+        : prop.kind === 'pillar' ? 'pillar'
+        : prop.kind === 'merchant' ? 'spr-merchant'
+        : 'stairs';
+      if (!view) {
+        view = this.add.image(p.x, base, texture);
+        if (prop.kind === 'stairs') {
+          view.setOrigin(0.5, 1).setDepth(-45000);
+          this.stairsGlow = this.add.image(p.x, p.y, 'glow-cold').setBlendMode(Phaser.BlendModes.ADD).setDepth(-44000).setScale(0.9);
+          this.tweens.add({ targets: this.stairsGlow, alpha: 0.4, scale: 1.1, duration: 1100, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+        } else if (prop.kind === 'door') {
+          view.setOrigin(0.5, 1).setDepth(base);
+        } else {
+          view.setOrigin(0.5, 1).setPosition(p.x, p.y + (prop.kind === 'pillar' ? 14 : 10)).setDepth(base);
+        }
+        this.propViews.set(prop.id, view);
+      }
+      if (view.texture.key !== texture) view.setTexture(texture);
+      if (prop.kind === 'door') view.setDepth(prop.open ? -44500 : base);
+    }
+  }
+
+  private syncPickups(state: GameState): void {
+    const present = new Set(state.pickups.map((p) => p.id));
+    for (const [id, view] of this.pickupViews) {
+      if (!present.has(id)) { this.tweens.killTweensOf(view); view.destroy(); this.pickupViews.delete(id); }
+    }
+    for (const pickup of state.pickups) {
+      if (this.pickupViews.has(pickup.id)) continue;
+      const p = this.project(pickup.x, pickup.y);
+      const view = this.add.image(p.x, p.y + 6, pickup.kind === 'gold' ? 'spr-coins' : 'spr-potion').setOrigin(0.5, 1).setDepth(p.y + TILE_H / 2 - 1);
+      this.tweens.add({ targets: view, y: p.y + 1, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      this.pickupViews.set(pickup.id, view);
+    }
+  }
+
+  private placeUnit(view: UnitView, cell: Position): void {
+    const p = this.project(cell.x, cell.y);
+    view.container.setPosition(p.x, p.y).setDepth(p.y + TILE_H / 2 + 2);
+    if (view === this.player) this.playerLight?.setPosition(p.x, p.y - 10);
+  }
+
+  private updateVisibility(state: GameState): void {
+    const visible = visibleCells(state);
+    const p = state.player.position;
+    for (const [k, images] of this.cellViews) {
+      const [x, y] = k.split(',').map(Number);
+      const seen = visible.has(k);
+      const known = isDiscovered(state, { x, y }) || seen || this.wallKnown(state, x, y);
+      for (const img of images) img.setVisible(known);
+      const fog = this.fogViews.get(k);
+      if (fog) fog.setVisible(known && !seen).setAlpha(0.6);
+    }
+    for (const w of this.walls) {
+      const lit = visible.has(`${w.x},${w.y}`) || this.wallLit(visible, w.x, w.y);
+      const inFront = w.x + w.y > p.x + p.y && w.x + w.y - (p.x + p.y) <= 3 && Math.abs((w.x - w.y) - (p.x - p.y)) <= 2;
+      w.image.setAlpha(inFront ? 0.32 : lit ? 1 : 0.42);
+    }
+    for (const [id, view] of this.propViews) {
+      const prop = state.props.find((item) => item.id === id);
+      if (!prop) continue;
+      const k = `${prop.x},${prop.y}`;
+      const seen = visible.has(k);
+      view.setVisible(isDiscovered(state, prop) || seen).setAlpha(seen ? 1 : 0.45);
+    }
+    if (this.stairsGlow) {
+      const stairs = state.props.find((item) => item.kind === 'stairs');
+      this.stairsGlow.setVisible(!!stairs && isDiscovered(state, stairs));
+    }
+    for (const [id, view] of this.pickupViews) {
+      const pickup = state.pickups.find((item) => item.id === id);
+      view.setVisible(!!pickup && visible.has(`${pickup.x},${pickup.y}`));
+    }
+    for (const t of this.torchViews) {
+      const known = this.wallKnown(state, t.x, t.y);
+      t.torch.setVisible(known);
+      t.glow.setVisible(known);
+    }
+    for (const [id, view] of this.enemyViews) {
+      const enemy = state.enemies.find((e) => e.id === id);
+      view.container.setVisible(!!enemy && visible.has(`${enemy.position.x},${enemy.position.y}`));
+    }
+  }
+
+  private wallKnown(state: GameState, x: number, y: number): boolean {
+    if (tileAt(state, x, y) !== '#') return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const n = { x: x + dx, y: y + dy };
+      if (tileAt(state, n.x, n.y) === '.' && isDiscovered(state, n)) return true;
+    }
+    return false;
+  }
+
+  private wallLit(visible: Set<string>, x: number, y: number): boolean {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (visible.has(`${x + dx},${y + dy}`)) return true;
+    return false;
+  }
+
+  private updateTargetMarker(): void {
+    if (!this.targetMarker) return;
+    const view = this.targetId !== null ? this.enemyViews.get(this.targetId) : undefined;
+    if (!view || !view.container.visible) {
+      this.targetMarker.setVisible(false);
+      return;
+    }
+    const p = this.project(view.position.x, view.position.y);
+    this.targetMarker.setPosition(p.x, p.y + TILE_H / 2).setVisible(true);
+  }
+
+  // ------------------------------------------------------------ animación de eventos
+
+  private viewOf(actor: ActorRef): UnitView | undefined {
+    return actor === 'player' ? this.player : this.enemyViews.get(actor);
+  }
+
+  private async playEvent(event: GameEvent, next?: GameEvent): Promise<void> {
+    switch (event.type) {
+      case 'move': return this.animateMove(event);
+      case 'attack': return this.animateAttack(event, next);
+      case 'damage': return this.animateDamage(event);
+      case 'heal':
+        this.floatText(event.at, `+${event.amount}`, '#8fd47a', 16);
+        this.burst(event.at, 'px-green', 6, -30);
+        return;
+      case 'death': return this.animateDeath(event);
+      case 'open': {
+        sound.play(event.kind === 'chest' ? 'chest' : 'door');
+        const view = this.propViews.get(event.prop);
+        if (view) view.setTexture(event.kind === 'chest' ? 'spr-chest_open' : 'door-open');
+        if (event.kind === 'door' && view) view.setDepth(-44500);
+        if (event.kind === 'chest') {
+          this.burst(event.at, 'px-gold', 16, -24, 60);
+          const p = this.project(event.at.x, event.at.y);
+          const glow = this.add.image(p.x, p.y - 10, 'glow-gold').setBlendMode(Phaser.BlendModes.ADD).setDepth(p.y + 9999).setScale(0.4);
+          this.tweens.add({ targets: glow, scale: 1.4, alpha: 0, duration: 600, onComplete: () => glow.destroy() });
+          await this.wait(260);
+        }
+        return;
+      }
+      case 'break': {
+        sound.play('break');
+        const view = this.propViews.get(event.prop);
+        view?.destroy();
+        this.propViews.delete(event.prop);
+        this.burst(event.at, 'px-wood', 14, -16, 50);
+        await this.wait(90);
+        return;
+      }
+      case 'pickup': {
+        sound.play(event.kind === 'gold' ? 'coin' : 'potion');
+        this.floatText(event.at, event.kind === 'gold' ? `+${event.amount} ◈` : '+1 POCIÓN', event.kind === 'gold' ? '#f0c75a' : '#ff8a8a', 13, -50);
+        const pickupView = [...this.pickupViews.entries()].find(([, v]) => {
+          const p = this.project(event.at.x, event.at.y);
+          return Math.abs(v.x - p.x) < 2 && Math.abs(v.y - (p.y + 6)) < 12;
         });
+        if (pickupView) {
+          this.tweens.killTweensOf(pickupView[1]);
+          this.tweens.add({ targets: pickupView[1], y: pickupView[1].y - 30, alpha: 0, duration: 300 });
+        }
+        return;
       }
-    });
-  }
-
-  private drawBoard(): void {
-    const width = this.scale.width;
-    const height = this.scale.height;
-    this.originX = width / 2 - ((MAP_SIZE - MAP_SIZE) * this.tileWidth) / 4;
-    this.originY = Math.max(92, height / 2 - ((MAP_SIZE - 1) * this.tileHeight) / 2);
-    this.tiles.removeAll(true);
-
-    for (let y = 0; y < MAP_SIZE; y++) {
-      for (let x = 0; x < MAP_SIZE; x++) {
-        const center = this.project(x, y);
-        const isPath = (x + y) % 4 === 1 || (x === 3 && y > 1);
-        const tile = this.add.image(center.x, center.y, isPath ? 'tile-path' : 'tile-moss');
-        this.tiles.add(tile);
+      case 'stun': {
+        sound.play('note');
+        const view = this.enemyViews.get(event.target);
+        if (view) this.setStun(view, true);
+        this.floatText(event.at, 'ATURDIDO', '#f0c75a', 11, -84);
+        return;
       }
-    }
-
-    this.drawFurniture();
-    this.drawFog();
-  }
-
-  private drawFurniture(): void {
-    for (const item of this.furniture) {
-      if (!this.isDiscovered(item)) continue;
-      const point = this.project(item.x, item.y);
-      const texture = item.kind === 'wall' ? 'crypt-wall'
-        : item.kind === 'door' ? item.open ? 'crypt-door-open' : 'crypt-door-closed'
-        : item.kind === 'barrel' ? 'crypt-barrel' : 'crypt-stone';
-      const image = this.add.image(point.x, point.y + 4, texture).setOrigin(0.5, 1);
-      if (item.kind === 'wall') image.setDisplaySize(72, 54);
-      else if (item.kind === 'door') image.setDisplaySize(43, 52);
-      else if (item.kind === 'barrel') image.setDisplaySize(28, 32);
-      else image.setDisplaySize(36, 45);
-      this.tiles.add(image);
-    }
-  }
-
-  private drawFog(): void {
-    for (let y = 0; y < MAP_SIZE; y++) {
-      for (let x = 0; x < MAP_SIZE; x++) {
-        const position = { x, y };
-        if (this.isCellVisible(position)) continue;
-        const point = this.project(x, y);
-        const fog = this.add.image(point.x, point.y, 'tile-fog')
-          .setAlpha(this.isDiscovered(position) ? 0.66 : 0.97);
-        this.tiles.add(fog);
+      case 'spawn': {
+        sound.play('magic');
+        this.burst(event.at, 'px-bone', 14, -20, 40);
+        return;
       }
+      case 'levelup': {
+        sound.play('levelup');
+        const at = this.player!.position;
+        const p = this.project(at.x, at.y);
+        const ring = this.add.image(p.x, p.y - 20, 'glow-gold').setBlendMode(Phaser.BlendModes.ADD).setDepth(p.y + 9999).setScale(0.3);
+        this.tweens.add({ targets: ring, scale: 2.2, alpha: 0, duration: 800, onComplete: () => ring.destroy() });
+        this.burst(at, 'px-gold', 24, -40, 70);
+        this.floatText(at, `¡NIVEL ${event.level}!`, '#ffe08a', 18, -92, 1300);
+        await this.wait(220);
+        return;
+      }
+      case 'laststand': {
+        sound.play('levelup');
+        this.cameras.main.flash(300, 255, 220, 140);
+        this.floatText(event.at, 'ÚLTIMO ALIENTO', '#ffe08a', 16, -96, 1400);
+        await this.wait(250);
+        return;
+      }
+      case 'bump': {
+        sound.play('click');
+        if (!this.player) return;
+        const from = this.project(this.player.position.x, this.player.position.y);
+        const to = this.project(event.at.x, event.at.y);
+        await this.tween({ targets: this.player.container, x: from.x + (to.x - from.x) * 0.12, y: from.y + (to.y - from.y) * 0.12, duration: 60, yoyo: true });
+        return;
+      }
+      case 'shop': return;
     }
   }
 
-  private createUnits(): void {
-    const playerShadow = this.add.ellipse(0, 0, 28, 10, 0x0b100e, 0.58);
-    this.playerSprite = this.add.image(0, -4, this.playerTexture()).setOrigin(0.5, 1).setDisplaySize(36, 45);
-    this.playerOutfitSprite = this.add.image(0, -4, `outfit-${this.playerOutfit}`).setOrigin(0.5, 1).setDisplaySize(36, 45);
-    this.playerTraitSprite = this.add.image(0, -4, `trait-${this.playerTrait}`).setOrigin(0.5, 1).setDisplaySize(36, 45);
-    this.playerUnit = this.add.container(0, 0, [playerShadow, this.playerSprite, this.playerOutfitSprite, this.playerTraitSprite]);
-    this.units.add(this.playerUnit);
-
-    const enemyShadow = this.add.ellipse(0, 0, 30, 11, 0x0b100e, 0.64);
-    this.enemySprite = this.add.image(0, -4, 'actor-guardian').setOrigin(0.5, 1).setDisplaySize(38, 48);
-    this.enemyUnit = this.add.container(0, 0, [enemyShadow, this.enemySprite]);
-    this.units.add(this.enemyUnit);
-    this.positionUnits();
+  private async animateMove(event: Extract<GameEvent, { type: 'move' }>): Promise<void> {
+    const view = this.viewOf(event.actor);
+    if (!view) return;
+    const to = this.project(event.to.x, event.to.y);
+    view.position = { ...event.to };
+    const isPlayer = event.actor === 'player';
+    if (isPlayer) {
+      sound.play('step');
+      this.dust(event.from);
+      if (this.state) this.updateVisibility({ ...this.state, player: { ...this.state.player, position: event.to } });
+      this.tweens.add({ targets: this.playerLight, x: to.x, y: to.y - 10, duration: 120 });
+    } else if (this.state) {
+      const visible = visibleCells({ ...this.state, player: { ...this.state.player, position: this.player?.position ?? this.state.player.position } });
+      const seen = visible.has(`${event.to.x},${event.to.y}`) || visible.has(`${event.from.x},${event.from.y}`);
+      view.container.setVisible(seen);
+      if (!seen) {
+        view.container.setPosition(to.x, to.y).setDepth(to.y + TILE_H / 2 + 2);
+        return;
+      }
+    }
+    view.container.setDepth(Math.max(view.container.depth, to.y + TILE_H / 2 + 2));
+    const hop = this.tween({ targets: view.sprite, y: 0, duration: 60, yoyo: true, ease: 'Quad.easeOut' });
+    await Promise.all([
+      this.tween({ targets: view.container, x: to.x, y: to.y, duration: isPlayer ? 120 : 110, ease: 'Sine.easeInOut' }),
+      hop
+    ]);
+    view.sprite.y = 6;
+    view.container.setDepth(to.y + TILE_H / 2 + 2);
+    if (event.actor === this.targetId) this.updateTargetMarker();
   }
 
-  private positionUnits(): void {
-    const player = this.project(this.playerPosition.x, this.playerPosition.y);
-    const enemy = this.project(this.enemyPosition.x, this.enemyPosition.y);
-    this.playerUnit?.setPosition(player.x, player.y).setDepth(player.y);
-    this.enemyUnit?.setPosition(enemy.x, enemy.y).setDepth(enemy.y);
-    this.enemyUnit?.setVisible(!this.enemyFallen && this.isCellVisible(this.enemyPosition));
-  }
+  private async animateAttack(event: Extract<GameEvent, { type: 'attack' }>, next?: GameEvent): Promise<void> {
+    const attacker = this.viewOf(event.actor);
+    if (!attacker) return;
+    const from = this.project(event.from.x, event.from.y);
+    const to = this.project(event.to.x, event.to.y);
+    const isPlayer = event.actor === 'player';
+    const crit = next?.type === 'damage' && next.crit;
 
-  private showImpact(texture: string, isAbility: boolean, onComplete: () => void): void {
-    const target = this.project(this.enemyPosition.x, this.enemyPosition.y);
-    const effect = this.add.image(target.x, target.y - 27, texture)
-      .setDisplaySize(isAbility ? 32 : 25, isAbility ? 32 : 25)
-      .setDepth(target.y + 4);
-    this.tweens.add({
-      targets: effect,
-      scaleX: isAbility ? 1.8 : 1.35,
-      scaleY: isAbility ? 1.8 : 1.35,
-      alpha: 0,
-      angle: texture === 'fx-slash' ? -18 : 0,
-      duration: 150,
-      onComplete: () => effect.destroy()
-    });
-    if (!this.enemyUnit) {
-      onComplete();
+    if (event.style === 'melee') {
+      if (event.ability) {
+        // Carga previa: el héroe se agacha antes del golpe fuerte.
+        await this.tween({ targets: attacker.container, x: from.x - (to.x - from.x) * 0.1, y: from.y - (to.y - from.y) * 0.1, duration: 110, ease: 'Quad.easeOut' });
+      }
+      await this.tween({ targets: attacker.container, x: from.x + (to.x - from.x) * 0.38, y: from.y + (to.y - from.y) * 0.38 - 4, duration: 70, ease: 'Quad.easeIn' });
+      if (isPlayer || attacker.container.visible) {
+        const slash = this.add.image(to.x, to.y - 28, 'slash').setDepth(to.y + 99999).setScale(event.ability || crit ? 1.5 : 1.1)
+          .setFlipX(to.x < from.x).setAngle(Phaser.Math.Between(-15, 15));
+        this.tweens.add({ targets: slash, alpha: 0, scale: slash.scale * 1.3, duration: 180, onComplete: () => slash.destroy() });
+      }
+      this.tweens.add({ targets: attacker.container, x: from.x, y: from.y, duration: 120, ease: 'Quad.easeOut' });
       return;
     }
-    this.tweens.add({
-      targets: this.enemyUnit,
-      alpha: 0.3,
-      yoyo: true,
-      repeat: 1,
-      duration: 45,
-      onComplete: () => {
-        this.enemyUnit?.setAlpha(1);
-        onComplete();
+
+    // Ataque a distancia
+    const playerClass = this.state?.player.class as PlayerClass | undefined;
+    const texture = isPlayer ? (playerClass === 'bardo' ? 'note' : 'bolt-arcane') : 'bolt-ghost';
+    sound.play(isPlayer ? (playerClass === 'bardo' ? 'note' : 'magic') : 'magic');
+    await this.tween({ targets: attacker.container, y: from.y - 6, duration: 70, yoyo: true });
+    const bolt = this.add.image(from.x, from.y - 34, texture).setDepth(Math.max(from.y, to.y) + 99999).setScale(event.ability ? 1.6 : 1.1);
+    const glow = this.add.image(from.x, from.y - 34, isPlayer && playerClass !== 'bardo' ? 'glow-cold' : isPlayer ? 'glow-gold' : 'glow-red')
+      .setBlendMode(Phaser.BlendModes.ADD).setScale(event.ability ? 0.6 : 0.35).setDepth(bolt.depth - 1);
+    const trail = this.time.addEvent({
+      delay: 25, repeat: 8, callback: () => {
+        const p = this.add.image(bolt.x, bolt.y, isPlayer ? (playerClass === 'bardo' ? 'px-gold' : 'px-cyan') : 'px-purple').setDepth(bolt.depth - 2);
+        this.tweens.add({ targets: p, alpha: 0, y: p.y + 6, duration: 220, onComplete: () => p.destroy() });
       }
     });
+    const distance = Phaser.Math.Distance.Between(from.x, from.y, to.x, to.y);
+    await this.tween({ targets: [bolt, glow], x: to.x, y: to.y - 30, duration: Math.min(260, 90 + distance * 0.5), ease: 'Quad.easeIn', angle: texture === 'note' ? 360 : 0 });
+    trail.remove();
+    bolt.destroy();
+    this.tweens.add({ targets: glow, scale: event.ability ? 1.6 : 0.9, alpha: 0, duration: 200, onComplete: () => glow.destroy() });
+    if (event.ability && playerClass === 'mago') {
+      this.burst(event.to, 'px-cyan', 22, -28, 80);
+      this.cameras.main.shake(120, 0.006);
+    }
   }
 
-  private playerTexture(): string {
-    const sprite = this.playerClass === 'caballero' ? 'knight' : this.playerClass === 'mago' ? 'mage' : 'bard';
-    return `actor-${sprite}`;
-  }
-
-  private isVisible(position: Position): boolean {
-    return isVisibleFrom(this.playerPosition, position, VISION_RADIUS);
-  }
-
-  private isCellVisible(position: Position): boolean {
-    const enemyTile = position.x === this.enemyPosition.x && position.y === this.enemyPosition.y;
-    return this.isVisible(position) || (enemyTile && this.enemyRevealed);
-  }
-
-  private isDiscovered(position: Position): boolean {
-    return this.discovered.some((cell) => cell.x === position.x && cell.y === position.y);
-  }
-
-  private flashPlayer(onComplete: () => void): void {
-    if (!this.playerUnit) {
-      onComplete();
+  private async animateDamage(event: Extract<GameEvent, { type: 'damage' }>): Promise<void> {
+    const view = this.viewOf(event.target);
+    const isPlayer = event.target === 'player';
+    if (event.dodged) {
+      sound.play('dodge');
+      this.floatText(event.at, 'ESQUIVA', '#a9dcee', 13);
+      if (view) {
+        const x = view.container.x;
+        await this.tween({ targets: view.container, x: x + 12, duration: 70, yoyo: true });
+      }
       return;
     }
-    const target = this.project(this.playerPosition.x, this.playerPosition.y);
-    const effect = this.add.image(target.x, target.y - 26, 'fx-soul')
-      .setDisplaySize(22, 22)
-      .setDepth(target.y + 4);
-    this.tweens.add({
-      targets: effect,
-      scaleX: 1.6,
-      scaleY: 1.6,
-      alpha: 0,
-      duration: 130,
-      onComplete: () => effect.destroy()
-    });
-    this.tweens.add({
-      targets: this.playerUnit,
-      alpha: 0.25,
-      yoyo: true,
-      repeat: 1,
-      duration: 45,
-      onComplete: () => {
-        this.playerUnit?.setAlpha(1);
-        onComplete();
-      }
+    if (view) {
+      view.hp = Math.max(0, view.hp - event.amount);
+      const enemy = this.state?.enemies.find((e) => e.id === event.target);
+      this.drawBar(view, enemy);
+      view.flash.setAlpha(1);
+      this.tweens.add({ targets: view.flash, alpha: 0, duration: 160, delay: 50 });
+      const origin = this.project(view.position.x, view.position.y);
+      const push = isPlayer ? -5 : 5;
+      this.tweens.add({ targets: view.container, x: origin.x + push, duration: 50, yoyo: true, onComplete: () => view.container.setX(origin.x) });
+    }
+    if (event.blocked) {
+      sound.play('block');
+      this.floatText(event.at, `BLOQUEO -${event.amount}`, '#cfd8dc', 13);
+    } else {
+      sound.play(event.crit ? 'crit' : isPlayer ? 'hurt' : 'hit');
+      const color = isPlayer ? '#ff6b5b' : event.crit ? '#ffd24a' : '#ffffff';
+      this.floatText(event.at, event.crit ? `¡${event.amount}!` : `${event.amount}`, color, event.crit ? 22 : 16);
+    }
+    this.burst(event.at, isPlayer ? 'px-red' : (this.enemyKind(event.target) === 'esqueleto' || this.enemyKind(event.target) === 'guardian' ? 'px-bone' : 'px-red'), event.crit ? 12 : 6, -30);
+    if (event.crit) {
+      this.cameras.main.shake(140, 0.008);
+      await this.wait(70); // pausa de impacto
+    } else if (isPlayer) {
+      this.cameras.main.shake(90, 0.004);
+    }
+    await this.wait(isPlayer ? 90 : 60);
+  }
+
+  private enemyKind(target: ActorRef): EnemyKind | undefined {
+    return target === 'player' ? undefined : this.state?.enemies.find((e) => e.id === target)?.kind;
+  }
+
+  private async animateDeath(event: Extract<GameEvent, { type: 'death' }>): Promise<void> {
+    const view = this.enemyViews.get(event.target);
+    sound.play(event.boss ? 'boss' : 'death');
+    if (!view) return;
+    this.enemyViews.delete(event.target);
+    view.bar?.clear();
+    view.flash.setAlpha(1);
+    this.burst(event.at, 'px-bone', event.boss ? 40 : 14, -26, event.boss ? 110 : 50);
+    if (event.boss) {
+      this.cameras.main.shake(500, 0.012);
+      this.cameras.main.flash(400, 255, 240, 200);
+    }
+    await this.tween({ targets: view.container, alpha: 0, y: view.container.y + 8, scaleX: 1.25, scaleY: 0.2, duration: event.boss ? 700 : 260, ease: 'Quad.easeIn' });
+    view.container.destroy();
+    if (this.targetId === event.target) this.setTarget(null);
+  }
+
+  // ------------------------------------------------------------ efectos
+
+  private floatText(at: Position, text: string, color: string, size: number, offsetY = -62, duration = 800): void {
+    const p = this.project(at.x, at.y);
+    const label = this.add.text(p.x + Phaser.Math.Between(-6, 6), p.y + offsetY, text, {
+      fontFamily: TEXT_FONT, fontSize: `${size}px`, fontStyle: 'bold', color, stroke: '#120e14', strokeThickness: 4
+    }).setOrigin(0.5).setDepth(800000).setScale(0.6);
+    this.tweens.add({ targets: label, scale: 1, duration: 120, ease: 'Back.easeOut' });
+    this.tweens.add({ targets: label, y: label.y - 28, alpha: 0, duration, delay: 200, ease: 'Quad.easeIn', onComplete: () => label.destroy() });
+  }
+
+  private burst(at: Position, texture: string, count: number, offsetY = -24, spread = 40): void {
+    const p = this.project(at.x, at.y);
+    for (let i = 0; i < count; i++) {
+      const particle = this.add.image(p.x, p.y + offsetY, texture).setDepth(800000 - 1);
+      const angle = Math.random() * Math.PI * 2;
+      const distance = spread * (0.4 + Math.random() * 0.6);
+      this.tweens.add({ targets: particle, x: p.x + Math.cos(angle) * distance, duration: 420 + Math.random() * 200, ease: 'Quad.easeOut' });
+      this.tweens.add({
+        targets: particle,
+        y: { value: p.y + offsetY + Math.sin(angle) * distance * 0.5 + 26, ease: 'Quad.easeIn' },
+        alpha: { value: 0, ease: 'Quad.easeIn' },
+        duration: 480 + Math.random() * 220,
+        onComplete: () => particle.destroy()
+      });
+    }
+  }
+
+  private dust(at: Position): void {
+    const p = this.project(at.x, at.y);
+    for (let i = 0; i < 4; i++) {
+      const puff = this.add.image(p.x + Phaser.Math.Between(-10, 10), p.y + 4, 'px-dust').setDepth(p.y + 1).setAlpha(0.7);
+      this.tweens.add({ targets: puff, y: puff.y - 8, alpha: 0, duration: 300 + Math.random() * 150, onComplete: () => puff.destroy() });
+    }
+  }
+
+  private tween(config: Phaser.Types.Tweens.TweenBuilderConfig): Promise<void> {
+    return new Promise((resolve) => {
+      this.tweens.add({ ...config, onComplete: () => resolve() });
     });
   }
+
+  private wait(ms: number): Promise<void> {
+    return new Promise((resolve) => this.time.delayedCall(ms, () => resolve()));
+  }
+
+  // ------------------------------------------------------------ proyección
 
   private project(x: number, y: number): Position {
-    return {
-      x: this.originX + (x - y) * (this.tileWidth / 2),
-      y: this.originY + (x + y) * (this.tileHeight / 2)
-    };
+    return { x: (x - y) * (TILE_W / 2), y: (x + y) * (TILE_H / 2) + TILE_H / 2 };
   }
 
-  private pointerToCell(x: number, y: number): Position | null {
-    const deltaX = (x - this.originX) / (this.tileWidth / 2);
-    const deltaY = (y - this.originY) / (this.tileHeight / 2);
-    const cellX = Math.round((deltaX + deltaY) / 2);
-    const cellY = Math.round((deltaY - deltaX) / 2);
-    if (cellX < 0 || cellY < 0 || cellX >= MAP_SIZE || cellY >= MAP_SIZE) return null;
-    const center = this.project(cellX, cellY);
-    const insideDiamond = Math.abs(x - center.x) / (this.tileWidth / 2) + Math.abs(y - center.y) / (this.tileHeight / 2) <= 1;
-    return insideDiamond ? { x: cellX, y: cellY } : null;
+  private pointerToCell(wx: number, wy: number): Position | null {
+    if (!this.state) return null;
+    const dx = wx / (TILE_W / 2);
+    const dy = (wy - TILE_H / 2) / (TILE_H / 2);
+    const x = Math.round((dx + dy) / 2);
+    const y = Math.round((dy - dx) / 2);
+    if (x < 0 || y < 0 || x >= this.state.width || y >= this.state.height) return null;
+    return { x, y };
   }
 }
+
+function cellHash(x: number, y: number, seed: number): number {
+  let h = (x * 73856093) ^ (y * 19349663) ^ (seed * 83492791);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
