@@ -5,6 +5,8 @@ import {
   EnemyKind,
   GameEvent,
   GameState,
+  HazardKind,
+  isBoss,
   isDiscovered,
   PlayerClass,
   Position,
@@ -14,7 +16,9 @@ import {
 import {
   FloorVariant,
   PIXEL,
+  renderArrow,
   renderBolt,
+  renderDanger,
   renderDoorClosed,
   renderDoorOpen,
   renderFloor,
@@ -36,8 +40,14 @@ import {
 import { sound } from './sound';
 
 const ENEMY_SPRITE: Record<EnemyKind, string> = {
-  rata: 'rat', esqueleto: 'skeleton', espectro: 'wraith', necrofago: 'ghoul', guardian: 'guardian'
+  rata: 'rat', murcielago: 'bat', esqueleto: 'skeleton', espectro: 'wraith', necrofago: 'ghoul',
+  arquero: 'archer', hinchado: 'bloated', acolito: 'acolyte', caido: 'fallen', gargola: 'gargoyle',
+  nigromante: 'necromancer', sombra: 'shade', guardian: 'guardian', reina: 'queen', rey: 'king'
 };
+const PROJECTILE: Partial<Record<EnemyKind, string>> = {
+  arquero: 'arrow', acolito: 'bolt-necro', nigromante: 'bolt-necro', reina: 'bolt-ghost', rey: 'bolt-blood', espectro: 'bolt-ghost'
+};
+const HAZARD_COLOR: Record<HazardKind, string> = { slam: '#ff6a3a', wail: '#b18cff', bones: '#f2e6c4', blast: '#8fe060' };
 const FLOOR_VARIANTS: { key: string; variant: FloorVariant; seed: number; weight: number }[] = [
   { key: 'floor-0', variant: 'stone', seed: 1, weight: 22 },
   { key: 'floor-1', variant: 'stone', seed: 2, weight: 22 },
@@ -82,6 +92,7 @@ export class IsometricScene extends Phaser.Scene {
   private stairsGlow?: Phaser.GameObjects.Image;
   private hover?: Phaser.GameObjects.Image;
   private targetMarker?: Phaser.GameObjects.Image;
+  private hazardViews = new Map<string, Phaser.GameObjects.Image>();
   private heroKey = '';
   private targetId: number | null = null;
   private busy = false;
@@ -151,6 +162,12 @@ export class IsometricScene extends Phaser.Scene {
     add('bolt-arcane', renderBolt('#63e0d4', '#2c8f9a'));
     add('bolt-ghost', renderBolt('#b8a2ff', '#5c44b0'));
     add('note', renderNote());
+    add('bolt-necro', renderBolt('#7dff8a', '#2e8f4a'));
+    add('bolt-blood', renderBolt('#ff5a5a', '#7a1f2a'));
+    add('arrow', renderArrow());
+    add('glow-purple', renderGlow('rgba(160,120,255,0.5)'));
+    add('glow-green', renderGlow('rgba(120,255,140,0.5)'));
+    for (const [kind, color] of Object.entries(HAZARD_COLOR)) add(`hz-${kind}`, renderDanger(color));
     for (const [key, color] of Object.entries({ white: '#ffffff', gold: '#f0c75a', bone: '#ece2c8', wood: '#8f5e38', red: '#c0392b', cyan: '#63e0d4', dust: '#7d847f', green: '#8fd47a', purple: '#a98cff' })) {
       add(`px-${key}`, renderSquare(color, PIXEL));
     }
@@ -189,8 +206,35 @@ export class IsometricScene extends Phaser.Scene {
     this.syncEnemies(state);
     this.placeUnit(this.player!, state.player.position);
     this.player!.position = { ...state.player.position };
+    this.syncHazards(state);
     this.updateVisibility(state);
     this.updateTargetMarker();
+  }
+
+  private syncHazards(state: GameState): void {
+    const wanted = new Set((state.hazards ?? []).map((h) => `${h.x},${h.y},${h.kind}`));
+    for (const [k, view] of this.hazardViews) {
+      if (!wanted.has(k)) { this.tweens.killTweensOf(view); view.destroy(); this.hazardViews.delete(k); }
+    }
+    for (const h of state.hazards ?? []) this.addHazardMarker(h, h.kind);
+  }
+
+  private addHazardMarker(cell: Position, kind: HazardKind): void {
+    const k = `${cell.x},${cell.y},${kind}`;
+    if (this.hazardViews.has(k)) return;
+    const p = this.project(cell.x, cell.y);
+    const marker = this.add.image(p.x, p.y + TILE_H / 2, `hz-${kind}`).setOrigin(0.5, 1).setDepth(-39000).setAlpha(0).setScale(0.6);
+    this.tweens.add({ targets: marker, alpha: 0.85, scale: 1, duration: 160, ease: 'Back.easeOut' });
+    this.tweens.add({ targets: marker, alpha: { from: 0.85, to: 0.4 }, duration: 380, yoyo: true, repeat: -1, delay: 170 });
+    this.hazardViews.set(k, marker);
+  }
+
+  private clearHazardMarkers(tiles: Position[], kind: HazardKind): void {
+    for (const t of tiles) {
+      const k = `${t.x},${t.y},${kind}`;
+      const view = this.hazardViews.get(k);
+      if (view) { this.tweens.killTweensOf(view); view.destroy(); this.hazardViews.delete(k); }
+    }
   }
 
   /** Reproduce los eventos de un turno y después sincroniza con el estado final. */
@@ -236,6 +280,8 @@ export class IsometricScene extends Phaser.Scene {
     this.pickupViews.forEach((p) => p.destroy());
     this.torchViews.forEach((t) => { t.torch.destroy(); t.glow.destroy(); });
     this.enemyViews.forEach((e) => e.container.destroy());
+    this.hazardViews.forEach((h) => h.destroy());
+    this.hazardViews.clear();
     this.player?.container.destroy();
     this.playerLight?.destroy();
     this.stairsGlow?.destroy();
@@ -308,14 +354,14 @@ export class IsometricScene extends Phaser.Scene {
     this.player.maxHp = state.player.maxHp;
   }
 
-  private createUnit(texture: string, withBar: boolean, elite = false, boss = false): UnitView {
+  private createUnit(texture: string, withBar: boolean, elite = false, boss = false, glow?: string): UnitView {
     const shadow = this.add.image(0, 2, 'shadow').setAlpha(0.45).setScale(boss ? 1.6 : 1);
     const sprite = this.add.image(0, 6, texture).setOrigin(0.5, 1);
     const flash = this.add.image(0, 6, `${texture}-flash`).setOrigin(0.5, 1).setAlpha(0);
     const children: Phaser.GameObjects.GameObject[] = [shadow];
     let aura: Phaser.GameObjects.Image | undefined;
-    if (elite || boss) {
-      aura = this.add.image(0, -20, 'glow-red').setBlendMode(Phaser.BlendModes.ADD).setScale(boss ? 1.3 : 0.75).setAlpha(0.7);
+    if (elite || boss || glow) {
+      aura = this.add.image(0, -20, glow ?? 'glow-red').setBlendMode(Phaser.BlendModes.ADD).setScale(boss ? 1.3 : 0.75).setAlpha(0.7);
       this.tweens.add({ targets: aura, alpha: 0.35, duration: 700, yoyo: true, repeat: -1 });
       children.push(aura);
     }
@@ -342,7 +388,7 @@ export class IsometricScene extends Phaser.Scene {
     for (const enemy of state.enemies) {
       let view = this.enemyViews.get(enemy.id);
       if (!view) {
-        view = this.createUnit(`enemy-${enemy.kind}`, true, enemy.elite, enemy.kind === 'guardian');
+        view = this.createUnit(`enemy-${enemy.kind}`, true, enemy.elite, isBoss(enemy), enemy.kind === 'sombra' ? 'glow-purple' : undefined);
         this.enemyViews.set(enemy.id, view);
       }
       view.hp = enemy.hp;
@@ -356,12 +402,13 @@ export class IsometricScene extends Phaser.Scene {
 
   private drawBar(view: UnitView, enemy?: Enemy): void {
     if (!view.bar) return;
-    const boss = enemy?.kind === 'guardian';
-    const width = boss ? 54 : 30;
-    const top = boss ? -96 : -66;
-    const ratio = Math.max(0, view.hp / view.maxHp);
     view.bar.clear();
-    if (ratio >= 1 && !boss) return;
+    // Los jefes muestran su barra grande en la interfaz, no sobre la cabeza.
+    if (enemy && isBoss(enemy)) return;
+    const width = 30;
+    const top = -66;
+    const ratio = Math.max(0, view.hp / view.maxHp);
+    if (ratio >= 1) return;
     view.bar.fillStyle(0x0b0d0c, 0.9).fillRect(-width / 2 - 2, top - 2, width + 4, 8);
     view.bar.fillStyle(0x3a1f22, 1).fillRect(-width / 2, top, width, 4);
     view.bar.fillStyle(ratio > 0.5 ? 0xd65a4a : ratio > 0.25 ? 0xe08a3a : 0xffcf4a, 1).fillRect(-width / 2, top, Math.round(width * ratio), 4);
@@ -589,6 +636,74 @@ export class IsometricScene extends Phaser.Scene {
         return;
       }
       case 'shop': return;
+      case 'telegraph': {
+        sound.play('warn');
+        for (const t of event.tiles) this.addHazardMarker(t, event.kind);
+        const src = this.enemyViews.get(event.source);
+        if (src) {
+          await this.tween({ targets: src.container, scaleX: 1.12, scaleY: 0.9, duration: 90, yoyo: true });
+        }
+        await this.wait(120);
+        return;
+      }
+      case 'hazard': {
+        sound.play('explosion');
+        this.clearHazardMarkers(event.tiles, event.kind);
+        const color = event.kind === 'blast' ? 'px-green' : event.kind === 'wail' ? 'px-purple' : event.kind === 'bones' ? 'px-bone' : 'px-gold';
+        for (const t of event.tiles) {
+          const p = this.project(t.x, t.y);
+          const flash = this.add.image(p.x, p.y + TILE_H / 2, `hz-${event.kind}`).setOrigin(0.5, 1).setDepth(800000 - 2).setBlendMode(Phaser.BlendModes.ADD);
+          this.tweens.add({ targets: flash, alpha: 0, scale: 1.3, duration: 380, onComplete: () => flash.destroy() });
+          this.burst(t, color, 5, -10, 30);
+        }
+        this.cameras.main.shake(220, 0.01);
+        await this.wait(160);
+        return;
+      }
+      case 'phase': {
+        sound.play('roar');
+        this.cameras.main.flash(350, 200, 40, 30);
+        this.cameras.main.shake(600, 0.014);
+        this.floatText(event.at, '¡FURIA!', '#ff6a4a', 22, -110, 1400);
+        const view = this.enemyViews.get(event.target);
+        if (view) {
+          view.aura?.setTexture('glow-red').setScale(1.8);
+          await this.tween({ targets: view.container, scaleX: 1.15, scaleY: 1.15, duration: 200, yoyo: true, repeat: 1 });
+        }
+        return;
+      }
+      case 'teleport': {
+        sound.play('teleport');
+        const view = this.enemyViews.get(event.actor);
+        if (!view) return;
+        this.burst(event.from, 'px-purple', 14, -30, 40);
+        await this.tween({ targets: view.container, alpha: 0, duration: 200 });
+        const to = this.project(event.to.x, event.to.y);
+        view.position = { ...event.to };
+        view.container.setPosition(to.x, to.y).setDepth(to.y + TILE_H / 2 + 2).setVisible(true);
+        this.burst(event.to, 'px-purple', 14, -30, 40);
+        await this.tween({ targets: view.container, alpha: 1, duration: 220 });
+        return;
+      }
+      case 'enemyheal': {
+        sound.play('heal');
+        const view = this.enemyViews.get(event.target);
+        if (view) {
+          view.hp = Math.min(view.maxHp, view.hp + event.amount);
+          this.drawBar(view, this.state?.enemies.find((e) => e.id === event.target));
+        }
+        this.floatText(event.at, `+${event.amount}`, '#8fe060', 15);
+        this.burst(event.at, 'px-green', 8, -34, 26);
+        await this.wait(120);
+        return;
+      }
+      case 'bosswake': {
+        sound.play('boss');
+        this.cameras.main.shake(700, 0.008);
+        const view = this.enemyViews.get(event.target);
+        if (view) await this.tween({ targets: view.container, scaleX: 1.1, scaleY: 1.1, duration: 260, yoyo: true });
+        return;
+      }
     }
   }
 
@@ -648,11 +763,13 @@ export class IsometricScene extends Phaser.Scene {
 
     // Ataque a distancia
     const playerClass = this.state?.player.class as PlayerClass | undefined;
-    const texture = isPlayer ? (playerClass === 'bardo' ? 'note' : 'bolt-arcane') : 'bolt-ghost';
-    sound.play(isPlayer ? (playerClass === 'bardo' ? 'note' : 'magic') : 'magic');
+    const enemyKind = isPlayer ? undefined : this.enemyKind(event.actor);
+    const texture = isPlayer ? (playerClass === 'bardo' ? 'note' : 'bolt-arcane') : PROJECTILE[enemyKind!] ?? 'bolt-ghost';
+    sound.play(isPlayer ? (playerClass === 'bardo' ? 'note' : 'magic') : texture === 'arrow' ? 'arrow' : 'magic');
     await this.tween({ targets: attacker.container, y: from.y - 6, duration: 70, yoyo: true });
     const bolt = this.add.image(from.x, from.y - 34, texture).setDepth(Math.max(from.y, to.y) + 99999).setScale(event.ability ? 1.6 : 1.1);
-    const glow = this.add.image(from.x, from.y - 34, isPlayer && playerClass !== 'bardo' ? 'glow-cold' : isPlayer ? 'glow-gold' : 'glow-red')
+    const glowKey = isPlayer ? (playerClass !== 'bardo' ? 'glow-cold' : 'glow-gold') : texture === 'bolt-necro' ? 'glow-green' : texture === 'bolt-ghost' ? 'glow-purple' : 'glow-red';
+    const glow = this.add.image(from.x, from.y - 34, glowKey)
       .setBlendMode(Phaser.BlendModes.ADD).setScale(event.ability ? 0.6 : 0.35).setDepth(bolt.depth - 1);
     const trail = this.time.addEvent({
       delay: 25, repeat: 8, callback: () => {
@@ -661,7 +778,8 @@ export class IsometricScene extends Phaser.Scene {
       }
     });
     const distance = Phaser.Math.Distance.Between(from.x, from.y, to.x, to.y);
-    await this.tween({ targets: [bolt, glow], x: to.x, y: to.y - 30, duration: Math.min(260, 90 + distance * 0.5), ease: 'Quad.easeIn', angle: texture === 'note' ? 360 : 0 });
+    if (texture === 'arrow') bolt.setRotation(Math.atan2(to.y - from.y, to.x - from.x)).setScale(1);
+    await this.tween({ targets: [bolt, glow], x: to.x, y: to.y - 30, duration: Math.min(260, 90 + distance * 0.5), ease: texture === 'arrow' ? 'Linear' : 'Quad.easeIn', angle: texture === 'note' ? 360 : bolt.angle });
     trail.remove();
     bolt.destroy();
     this.tweens.add({ targets: glow, scale: event.ability ? 1.6 : 0.9, alpha: 0, duration: 200, onComplete: () => glow.destroy() });
@@ -676,7 +794,7 @@ export class IsometricScene extends Phaser.Scene {
     const isPlayer = event.target === 'player';
     if (event.dodged) {
       sound.play('dodge');
-      this.floatText(event.at, 'ESQUIVA', '#a9dcee', 13);
+      this.floatText(event.at, isPlayer ? 'ESQUIVA' : 'FALLO', isPlayer ? '#a9dcee' : '#c9c2b0', 13);
       if (view) {
         const x = view.container.x;
         await this.tween({ targets: view.container, x: x + 12, duration: 70, yoyo: true });
@@ -701,7 +819,8 @@ export class IsometricScene extends Phaser.Scene {
       const color = isPlayer ? '#ff6b5b' : event.crit ? '#ffd24a' : '#ffffff';
       this.floatText(event.at, event.crit ? `¡${event.amount}!` : `${event.amount}`, color, event.crit ? 22 : 16);
     }
-    this.burst(event.at, isPlayer ? 'px-red' : (this.enemyKind(event.target) === 'esqueleto' || this.enemyKind(event.target) === 'guardian' ? 'px-bone' : 'px-red'), event.crit ? 12 : 6, -30);
+    const bony = ['esqueleto', 'arquero', 'guardian', 'rey', 'gargola'].includes(this.enemyKind(event.target) ?? '');
+    this.burst(event.at, isPlayer ? 'px-red' : bony ? 'px-bone' : 'px-red', event.crit ? 12 : 6, -30);
     if (event.crit) {
       this.cameras.main.shake(140, 0.008);
       await this.wait(70); // pausa de impacto

@@ -7,7 +7,8 @@
     <div class="chapter"><span class="status-light"></span> CAPÍTULO {{ regionIndex() }} <span class="chapter-rule"></span> {{ region() | uppercase }}</div>
     <div class="topbar-actions">
       <span class="record-chip" title="Tu mejor partida">RÉCORD <b>PROF. {{ record().bestFloor }}</b> · {{ record().bestScore }} PTS</span>
-      <button class="icon-button" type="button" [title]="muted() ? 'Activar sonido' : 'Silenciar'" [attr.aria-label]="muted() ? 'Activar sonido' : 'Silenciar'" (click)="toggleMute()">{{ muted() ? '♪̸' : '♪' }}</button>
+      <button class="icon-button" type="button" [class.off]="!musicOn()" [title]="musicOn() ? 'Silenciar música' : 'Activar música'" [attr.aria-label]="musicOn() ? 'Silenciar música' : 'Activar música'" (click)="toggleMusic()">♫</button>
+      <button class="icon-button" type="button" [title]="muted() ? 'Activar sonido' : 'Silenciar'" [attr.aria-label]="muted() ? 'Activar sonido' : 'Silenciar'" [class.off]="muted()" (click)="toggleMute()">♪</button>
       <button class="icon-button" type="button" title="Controles" aria-label="Controles" (click)="showHelp.set(!showHelp())">?</button>
       <button class="icon-button" type="button" title="Crear otro personaje" aria-label="Crear otro personaje" (click)="requestNewCharacter()">+</button>
     </div>
@@ -76,6 +77,20 @@
         <div class="map-topline"><span><i></i> {{ gameState() ? (visibleEnemies().length ? visibleEnemies().length + ' ENEMIGO' + (visibleEnemies().length > 1 ? 'S' : '') + ' A LA VISTA' : 'SILENCIO EN LA CRIPTA') : 'CRIPTA INFERIOR' }}</span><span>TURNO {{ gameState()?.turn ?? 1 }} <b>·</b> {{ score() }} PTS</span></div>
         <div class="viewport-wrap">
           <div #gameViewport class="game-viewport" aria-label="Tablero. Pulsa una casilla para caminar, un enemigo para atacarlo."></div>
+          @if (activeBoss(); as boss) {
+            <div class="boss-bar" [class.enraged]="boss.phase === 2" role="status" [attr.aria-label]="boss.name + ': ' + boss.hp + ' de ' + boss.maxHp">
+              <div class="boss-name"><b>{{ boss.name }}</b><span>{{ bossTitle() }}</span>@if (boss.phase === 2) { <em>FURIA</em> }</div>
+              <div class="boss-track">
+                <span class="boss-trail" [style.width.%]="bossHealth()"></span>
+                <span class="boss-fill" [style.width.%]="bossHealth()"></span>
+                <i class="boss-half"></i>
+              </div>
+              <div class="boss-hp">{{ boss.hp }} / {{ boss.maxHp }}</div>
+            </div>
+          }
+          @if (hazardWarning()) {
+            <div class="hazard-warning">¡ESTÁS EN UNA ZONA DE ATAQUE! MUÉVETE</div>
+          }
           @if (banner(); as b) {
             <div class="floor-banner" [class.danger]="b.danger"><b>{{ b.title }}</b><span>{{ b.subtitle }}</span></div>
           }
@@ -101,21 +116,22 @@
       <section class="combat-panel">
         <div class="panel-heading"><span>ENCUENTRO</span><span class="encounter-mark">{{ visibleEnemies().length }}</span></div>
         @if (focusEnemy(); as foe) {
-          <div class="enemy-card" [class.boss]="foe.kind === 'guardian'" [class.elite]="foe.elite">
+          <div class="enemy-card" [class.boss]="foe.kind === 'guardian' || foe.kind === 'reina' || foe.kind === 'rey'" [class.elite]="foe.elite">
             <div class="enemy-portrait"><img [src]="focusSprite()" alt=""></div>
             <div class="enemy-title">
               <h3>{{ foe.name }}</h3>
               <span>{{ enemyEpithet(foe) }}</span>
-              <small>ATQ {{ foe.attack }} · ARM {{ foe.armor }}{{ foe.range > 1 ? ' · ALCANCE ' + foe.range : '' }}{{ foe.stunned ? ' · ATURDIDO' : '' }}</small>
+              <small>ATQ {{ foe.attack }} · ARM {{ foe.armor }}{{ foe.range > 1 ? ' · ALCANCE ' + foe.range : '' }}{{ foe.dodge ? ' · ESQ ' + percentOf(foe.dodge) : '' }}{{ foe.stunned ? ' · ATURDIDO' : '' }}</small>
             </div>
           </div>
           <div class="bar-label"><span>SALUD</span><b>{{ foe.hp }} <i>/ {{ foe.maxHp }}</i></b></div>
           <div class="health-track enemy-track"><span [style.width.%]="enemyHealth()"></span></div>
+          <p class="enemy-desc">{{ enemyDescription(foe) }}</p>
           <p class="range-note" [class.ok]="focusInRange()">{{ focusInRange() ? 'A tu alcance' : 'Fuera de alcance: acércate' }}</p>
           @if (visibleEnemies().length > 1) {
             <div class="enemy-tabs">
               @for (enemy of visibleEnemies(); track enemy.id) {
-                <button type="button" [class.selected]="enemy.id === foe.id" (click)="selectTarget(enemy)" [title]="enemy.name">{{ enemy.kind === 'guardian' ? '☠' : enemy.name.charAt(0) }}</button>
+                <button type="button" [class.selected]="enemy.id === foe.id" (click)="selectTarget(enemy)" [title]="enemy.name">{{ enemy.kind === 'guardian' || enemy.kind === 'reina' || enemy.kind === 'rey' ? '☠' : enemy.name.charAt(0) }}</button>
               }
             </div>
           }
@@ -155,7 +171,7 @@
         }
       </section>
 
-      <div class="turn-reminder"><span class="turn-glyph">!</span><p>Los enemigos actúan tras cada acción tuya. Bajar la escalera cura un 25 % y recarga la energía.</p></div>
+      <div class="turn-reminder"><span class="turn-glyph">!</span><p>Los enemigos actúan tras cada acción tuya. Las casillas que parpadean recibirán un ataque: apártate. Bajar la escalera cura un 20 %.</p></div>
     </aside>
   </main>
 
@@ -169,6 +185,8 @@
           <li><kbd>W A S D</kbd> o flechas: un paso. Choca contra barriles, cofres y puertas para usarlos.</li>
           <li><kbd>1</kbd> atacar · <kbd>2</kbd> habilidad · <kbd>3</kbd> poción · <kbd>Espacio</kbd> esperar · <kbd>Tab</kbd> cambiar objetivo.</li>
           <li><kbd>E</kbd> sobre la escalera para descender. Cada 5 pisos aguarda un jefe; cada 3, un mercader.</li>
+          <li>Las <b>casillas que parpadean</b> en rojo, violeta, blanco o verde van a recibir un ataque en área el turno siguiente: sal de ellas con un paso.</li>
+          <li>Esperar solo deja pasar el turno: no cura. La salud se recupera con pociones, bendiciones y al bajar de piso.</li>
           <li>Al subir de nivel eliges una bendición entre tres. Si mueres, la partida termina: intenta batir tu récord.</li>
         </ul>
         <button class="loot-equip" type="button" (click)="showHelp.set(false)">ENTENDIDO <span>→</span></button>

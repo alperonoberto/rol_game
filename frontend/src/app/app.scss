@@ -96,7 +96,7 @@ $line: #30372e;
 .game-viewport { width: 100%; aspect-ratio: 800 / 520; overflow: hidden; cursor: pointer; }
 .game-viewport canvas { display: block; image-rendering: pixelated; }
 
-.floor-banner { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 34px; border-top: 1px solid #8d7a4f; border-bottom: 1px solid #8d7a4f; background: linear-gradient(90deg, transparent, rgb(10 13 11 / 88%) 20%, rgb(10 13 11 / 88%) 80%, transparent); pointer-events: none; animation: banner 2.3s ease both; white-space: nowrap; }
+.floor-banner { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 34px; border-top: 1px solid #8d7a4f; border-bottom: 1px solid #8d7a4f; background: linear-gradient(90deg, transparent, rgb(10 13 11 / 88%) 20%, rgb(10 13 11 / 88%) 80%, transparent); pointer-events: none; animation: banner 2.3s ease both; white-space: nowrap; }
 .floor-banner b { color: #f1dfa8; font: 30px 'Cinzel', Georgia, serif; letter-spacing: 3px; }
 .floor-banner span { color: #a99a74; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; }
 .floor-banner.danger { border-color: #a24a3c; b { color: #ff9a7d; } span { color: #d27b66; } }
@@ -172,6 +172,24 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; margin: 0 2px; b
 .turn-reminder p { margin: 0; font-size: 10px; line-height: 1.6; }
 .awaiting-hero { padding: 20px 0; color: #8d9382; text-align: center; }
 .awaiting-hero span { color: #b6a16c; font-size: 22px; }
+
+// ---------------------------------------------------------------- jefe
+.icon-button.off { color: #5c6258; border-color: #3a4038; text-decoration: line-through; }
+.boss-bar { position: absolute; left: 50%; top: 12px; width: min(560px, 86%); transform: translateX(-50%); padding: 8px 12px 9px; background: linear-gradient(180deg, rgb(10 6 6 / 88%), rgb(10 6 6 / 60%)); border: 1px solid #5c2a22; pointer-events: none; animation: boss-in .6s ease both; }
+.boss-name { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.boss-name b { color: #f3d7c2; font: 600 18px 'Cinzel', Georgia, serif; letter-spacing: 1.5px; text-shadow: 0 0 10px rgb(220 80 50 / 45%); }
+.boss-name span { color: #b48a78; font: italic 12px 'Cinzel', Georgia, serif; }
+.boss-name em { margin-left: auto; padding: 1px 6px; border: 1px solid #e0553f; color: #ff9a7d; font: 10px 'IBM Plex Mono', monospace; font-style: normal; letter-spacing: 2px; animation: flash-bar .7s ease-in-out infinite; }
+.boss-track { position: relative; height: 12px; border: 1px solid #2a1512; background: #1a0d0b; overflow: hidden; }
+.boss-trail, .boss-fill { position: absolute; inset: 0 auto 0 0; }
+.boss-trail { background: #f2e2c0; transition: width .9s ease .35s; }
+.boss-fill { background: linear-gradient(180deg, #e0553f, #8f2318); transition: width .2s ease; box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%); }
+.boss-half { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgb(255 230 200 / 45%); }
+.boss-hp { margin-top: 4px; color: #c9a796; font-size: 10px; text-align: right; letter-spacing: 1px; }
+.boss-bar.enraged { border-color: #b8402e; box-shadow: 0 0 24px rgb(220 70 50 / 35%); .boss-fill { background: linear-gradient(180deg, #ff7a3a, #b0261a); } }
+.hazard-warning { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 6px 14px; border: 1px solid #e0553f; background: rgb(40 8 6 / 85%); color: #ffb39d; font-size: 11px; letter-spacing: 1.5px; white-space: nowrap; pointer-events: none; animation: flash-bar .5s ease-in-out infinite; }
+.enemy-desc { margin: 8px 0 0; color: #a3a492; font-size: 10px; line-height: 1.45; }
+@keyframes boss-in { from { opacity: 0; transform: translate(-50%, -10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 // ---------------------------------------------------------------- modales
 .creation-overlay, .modal-overlay { position: fixed; z-index: 6; inset: 64px 0 0; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: rgb(7 11 9 / 76%); backdrop-filter: blur(3px); animation: veil-in .3s ease both; }

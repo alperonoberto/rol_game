@@ -1,5 +1,5 @@
 import { UpperCasePipe } from '@angular/common';
-import { AfterViewInit, Component, computed, ElementRef, HostListener, NgZone, OnDestroy, OnInit, signal, ViewChild } from '@angular/core';
+import { AfterViewInit, Component, computed, effect, ElementRef, HostListener, NgZone, OnDestroy, OnInit, signal, ViewChild } from '@angular/core';
 import type Phaser from 'phaser';
 import {
   attack,
@@ -23,6 +23,7 @@ import {
   EquipmentSlot,
   GameState,
   interact,
+  isBoss,
   isEquipmentUpgrade,
   isVisible,
   itemPower,
@@ -46,7 +47,12 @@ import { sound } from './sound';
 
 const REGIONS = ['Criptas de Aldren', 'Osario hundido', 'Catedral ahogada', 'Abismo del sol negro'];
 const SLOT_LABEL: Record<EquipmentSlot, string> = { weapon: 'ARMA', armor: 'ARMADURA', charm: 'AMULETO' };
-const ENEMY_SPRITE_NAME = { rata: 'rat', esqueleto: 'skeleton', espectro: 'wraith', necrofago: 'ghoul', guardian: 'guardian' } as const;
+const ENEMY_SPRITE_NAME = {
+  rata: 'rat', murcielago: 'bat', esqueleto: 'skeleton', espectro: 'wraith', necrofago: 'ghoul',
+  arquero: 'archer', hinchado: 'bloated', acolito: 'acolyte', caido: 'fallen', gargola: 'gargoyle',
+  nigromante: 'necromancer', sombra: 'shade', guardian: 'guardian', reina: 'queen', rey: 'king'
+} as const;
+const REGION_TRANSPOSE = [0, -2, -4, -5];
 const QUOTES = [
   '«La piedra recuerda cada nombre que la sangre olvida.»',
   '«Ninguna vigilia termina: solo cambia de guardián.»',
@@ -91,6 +97,7 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
   protected readonly record = signal<RunRecord>(loadRecord());
   protected readonly newRecord = signal(false);
   protected readonly muted = signal(sound.muted);
+  protected readonly musicOn = signal(sound.musicOn);
   protected readonly showHelp = signal(false);
   protected readonly confirmAbandon = signal(false);
 
@@ -146,6 +153,20 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
     const e = this.focusEnemy();
     return e ? this.spriteUrl(`enemy-${e.kind}`, () => renderSprite(ENEMY_SPRITE_NAME[e.kind], { scale: 3 })) : '';
   });
+  protected readonly activeBoss = computed<Enemy | null>(() => this.gameState()?.enemies.find((e) => isBoss(e) && e.awake) ?? null);
+  protected readonly bossHealth = computed(() => this.percent(this.activeBoss()?.hp ?? 0, this.activeBoss()?.maxHp ?? 1));
+  protected readonly bossTitle = computed(() => { const b = this.activeBoss(); return b ? ENEMY_INFO[b.kind].title ?? '' : ''; });
+  protected readonly hazardWarning = computed(() => {
+    const s = this.gameState();
+    return !!s && (s.hazards ?? []).some((h) => h.x === s.player.position.x && h.y === s.player.position.y);
+  });
+  private readonly desiredMusic = computed(() => {
+    const s = this.gameState();
+    if (!s || s.status === 'defeat') return null;
+    if (this.activeBoss()) return 'boss:0';
+    return `explore:${REGION_TRANSPOSE[Math.min(3, Math.floor((s.floor - 1) / BOSS_EVERY))]}`;
+  });
+  private audioUnlocked = false;
   protected readonly merchantSprite = computed(() => this.shopOpen() ? this.spriteUrl('merchant', () => renderSprite('merchant', { scale: 4 })) : '');
 
   private game?: Phaser.Game;
@@ -153,7 +174,29 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
   private bannerTimer?: ReturnType<typeof setTimeout>;
   private spriteCache = new Map<string, string>();
 
-  constructor(private readonly zone: NgZone) {}
+  constructor(private readonly zone: NgZone) {
+    // La música sigue a la partida: tema de exploración por región y tema de jefe en combate.
+    effect(() => {
+      const wanted = this.desiredMusic();
+      const on = this.musicOn();
+      if (!this.audioUnlocked) return;
+      if (!wanted || !on) { sound.stopMusic(); return; }
+      const [track, transpose] = wanted.split(':');
+      sound.playMusic(track as 'explore' | 'boss', Number(transpose));
+    });
+  }
+
+  /** Los navegadores solo dejan sonar audio tras una interacción del usuario. */
+  @HostListener('window:pointerdown')
+  protected unlockAudio(): void {
+    if (this.audioUnlocked) return;
+    this.audioUnlocked = true;
+    const wanted = this.desiredMusic();
+    if (wanted && this.musicOn()) {
+      const [track, transpose] = wanted.split(':');
+      sound.playMusic(track as 'explore' | 'boss', Number(transpose));
+    }
+  }
 
   ngOnInit(): void {
     const saved = loadSavedGame();
@@ -190,6 +233,7 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   protected onKey(event: KeyboardEvent): void {
+    this.unlockAudio();
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
       if (event.key === 'Enter' && !this.player()) this.beginJourney();
@@ -230,7 +274,7 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
     if (key === '1' || key === 'f') { event.preventDefault(); this.doAttack(); }
     else if (key === '2' || key === 'q') { event.preventDefault(); this.doAbility(); }
     else if (key === '3' || key === 'p') { event.preventDefault(); this.doPotion(); }
-    else if (key === ' ' || key === '.') { event.preventDefault(); this.doWait(); }
+    else if (key === ' ' || key === '.') { event.preventDefault(); if (!event.repeat) this.doWait(); }
     else if (key === 'e' || key === 'enter') { event.preventDefault(); this.doDescend(); }
     else if (key === 'tab') { event.preventDefault(); this.cycleTarget(); }
     else if (key === '?' || key === 'h') this.showHelp.update((v) => !v);
@@ -248,6 +292,7 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected beginJourney(): void {
+    this.unlockAudio();
     sound.play('descend');
     const state = createGame(this.heroName().trim() || 'Aldren', this.selectedClass(), { outfit: this.selectedOutfit(), trait: this.selectedTrait() });
     this.newRecord.set(false);
@@ -283,6 +328,16 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
     this.targetId.set(null);
     clearSavedGame();
     this.scene()?.sync(undefined);
+  }
+
+  protected toggleMusic(): void {
+    this.unlockAudio();
+    sound.setMusic(!this.musicOn());
+    this.musicOn.set(sound.musicOn);
+  }
+
+  protected enemyDescription(enemy: Enemy): string {
+    return ENEMY_INFO[enemy.kind].description;
   }
 
   protected toggleMute(): void {
@@ -423,7 +478,14 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
     }
 
     this.gameState.set(next); // la interfaz se actualiza mientras se anima el tablero
+    const wake = result.events.find((e) => e.type === 'bosswake');
+    if (wake && wake.type === 'bosswake') this.showBanner(wake.name, wake.title, true);
     await scene?.play(result.events, next);
+    const bossDeath = result.events.find((e) => e.type === 'death' && e.boss);
+    if (bossDeath) {
+      sound.play('victory');
+      this.showBanner('Jefe derrotado', 'La escalera se ha abierto', false);
+    }
     if (!scene) this.scene()?.sync(next);
     this.setState(next);
     this.busy.set(false);
@@ -432,6 +494,7 @@ export class App implements OnInit, AfterViewInit, OnDestroy {
 
     if (next.status === 'defeat') {
       this.walkTarget = null;
+      sound.stopMusic();
       this.finishRun(next);
       return;
     }

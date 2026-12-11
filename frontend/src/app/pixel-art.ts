@@ -16,7 +16,8 @@ export const BASE_PALETTE: Record<string, string> = {
   r: '#c0392b', R: '#7a1f2a', p: '#7b4fa0', P: '#4b2c66',
   o: '#ece2c8', O: '#b3a585', x: '#2a1f2b', z: '#a9dcee', Z: '#5f94b8', y: '#effcff',
   t: '#857463', T: '#54473c', q: '#e09a9a', u: '#93a86c', U: '#5b6d40',
-  v: '#7a7684', V: '#4a4652', l: '#ff7a3a', L: '#ffd27a'
+  v: '#7a7684', V: '#4a4652', l: '#ff7a3a', L: '#ffd27a',
+  a: '#7dff8a', A: '#2e8f4a', i: '#c9a07a', I: '#8a5d4a', j: '#2e2640', J: '#6b5a96'
 };
 
 export const OUTFIT_PALETTES: Record<OutfitId, Record<string, string>> = {
@@ -304,5 +305,25 @@ export function renderNote(): HTMLCanvasElement {
   return paint(6, 8, (x, y) => {
     const ch = rows[y][x];
     return ch === 'k' ? '#17121a' : ch === 'g' ? '#f0c75a' : null;
+  });
+}
+
+export function renderArrow(): HTMLCanvasElement {
+  // Flecha horizontal; la escena la gira hacia su objetivo.
+  return paint(10, 3, (x, y) => {
+    if (y === 1 && x < 8) return x < 2 ? '#e9d9a6' : '#8f5e38';
+    if (x >= 7 && Math.abs(y - 1) <= 9 - x) return '#dfe5ea';
+    if (x < 2 && y !== 1) return '#c0392b';
+    return null;
+  });
+}
+
+export function renderDanger(color: string): HTMLCanvasElement {
+  // Rombo de aviso: relleno translúcido con borde de trazos.
+  return paint(32, 16, (x, y) => {
+    const { inside, edge, u, v } = isoLocal(x, y);
+    if (!inside) return null;
+    if (edge < 0.1) return (Math.floor((u + v) * 6) % 2 === 0) ? color : null;
+    return (x + y) % 2 === 0 ? color : null;
   });
 }

@@ -23,7 +23,12 @@ export function loadSavedGame(): GameState | null {
       localStorage.removeItem(SAVE_KEY);
       return null;
     }
-    return save;
+    // Partidas guardadas antes de añadir zonas de peligro y enemigos con habilidades.
+    return {
+      ...save,
+      hazards: Array.isArray(save.hazards) ? save.hazards : [],
+      enemies: save.enemies.map((e) => ({ ...e, dodge: e.dodge ?? 0, cooldown: e.cooldown ?? 0, phase: e.phase ?? 1 }))
+    };
   } catch {
     return null;
   }
