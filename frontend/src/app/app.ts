@@ -1,298 +1,562 @@
-import { AfterViewInit, Component, computed, ElementRef, NgZone, OnDestroy, OnInit, signal, ViewChild } from '@angular/core';
+import { UpperCasePipe } from '@angular/common';
+import { AfterViewInit, Component, computed, effect, ElementRef, HostListener, NgZone, OnDestroy, OnInit, signal, ViewChild } from '@angular/core';
 import type Phaser from 'phaser';
 import {
+  attack,
+  BOSS_EVERY,
+  buyOffer,
+  canTarget,
+  choosePerk,
+  CLASS_INFO,
+  closeShop,
   createGame,
+  defaultTarget,
+  descend,
+  describeItem,
+  discardLoot,
+  drinkPotion,
+  ENEMY_INFO,
+  Enemy,
   equipItem,
+  equippedIn,
   Equipment,
   EquipmentSlot,
   GameState,
+  interact,
+  isBoss,
   isEquipmentUpgrade,
-  isVisibleFrom,
-  movePlayerStep,
+  isVisible,
+  itemPower,
+  manhattan,
+  onStairs,
   OutfitId,
-  PlayerAction,
+  PerkId,
+  PERKS,
   PlayerClass,
-  PlayerAppearance,
-  resolveEnemyTurn,
-  resolvePlayerAction,
-  TraitId
+  runScore,
+  TraitId,
+  TurnResult,
+  useAbility,
+  waitTurn,
+  xpToNext
 } from './game-rules';
-import { clearSavedGame, loadSavedGame, saveGame } from './game-storage';
+import { clearSavedGame, loadRecord, loadSavedGame, RunRecord, saveGame, saveRecord } from './game-storage';
 import type { IsometricScene } from './isometric-scene';
+import { CLASS_SPRITE, OUTFIT_PALETTES, renderHero, renderSprite } from './pixel-art';
+import { sound } from './sound';
+
+const REGIONS = ['Criptas de Aldren', 'Osario hundido', 'Catedral ahogada', 'Abismo del sol negro'];
+const SLOT_LABEL: Record<EquipmentSlot, string> = { weapon: 'ARMA', armor: 'ARMADURA', charm: 'AMULETO' };
+const ENEMY_SPRITE_NAME = {
+  rata: 'rat', murcielago: 'bat', esqueleto: 'skeleton', espectro: 'wraith', necrofago: 'ghoul',
+  arquero: 'archer', hinchado: 'bloated', acolito: 'acolyte', caido: 'fallen', gargola: 'gargoyle',
+  nigromante: 'necromancer', sombra: 'shade', guardian: 'guardian', reina: 'queen', rey: 'king'
+} as const;
+const REGION_TRANSPOSE = [0, -2, -4, -5];
+const QUOTES = [
+  '«La piedra recuerda cada nombre que la sangre olvida.»',
+  '«Ninguna vigilia termina: solo cambia de guardián.»',
+  '«Baja. Siempre baja. La luz está en el fondo.»',
+  '«Los huesos no mienten; solo esperan.»'
+];
 
 @Component({
   selector: 'app-root',
+  imports: [UpperCasePipe],
   templateUrl: './game.html',
   styleUrl: './app.scss'
 })
 export class App implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('gameViewport') private gameViewport?: ElementRef<HTMLDivElement>;
 
-  protected readonly classes = [
-    { id: 'caballero', name: 'Caballero', title: 'Vanguardia', mark: 'K', description: 'Acero, temple y una guardia imposible de quebrar.' },
-    { id: 'mago', name: 'Mago', title: 'Arcanista', mark: 'M', description: 'La llama antigua responde a quien conoce su nombre.' },
-    { id: 'bardo', name: 'Bardo', title: 'Trovador', mark: 'B', description: 'Una nota precisa puede cambiar el curso de la noche.' }
-  ] as const;
+  protected readonly classInfo = CLASS_INFO;
+  protected readonly perkInfo = PERKS;
+  protected readonly slotLabel = SLOT_LABEL;
+  protected readonly slots: EquipmentSlot[] = ['weapon', 'armor', 'charm'];
+  protected readonly classes: PlayerClass[] = ['caballero', 'mago', 'bardo'];
   protected readonly outfits = [
-    { id: 'acero', name: 'Acero', color: '#89958a' },
-    { id: 'musgo', name: 'Musgo', color: '#55795d' },
-    { id: 'granate', name: 'Granate', color: '#914f58' }
-  ] as const;
+    { id: 'acero' as const, name: 'Acero' },
+    { id: 'musgo' as const, name: 'Musgo' },
+    { id: 'granate' as const, name: 'Granate' }
+  ];
   protected readonly traits = [
-    { id: 'cicatriz', name: 'Cicatriz', mark: '/' },
-    { id: 'trenza', name: 'Trenza', mark: '≋' },
-    { id: 'diadema', name: 'Diadema', mark: '◇' }
-  ] as const;
+    { id: 'cicatriz' as const, name: 'Cicatriz' },
+    { id: 'trenza' as const, name: 'Trenza' },
+    { id: 'diadema' as const, name: 'Diadema' }
+  ];
+  protected readonly quote = QUOTES[Math.floor(Math.random() * QUOTES.length)];
+
   protected readonly selectedClass = signal<PlayerClass>('caballero');
   protected readonly selectedOutfit = signal<OutfitId>('acero');
   protected readonly selectedTrait = signal<TraitId>('cicatriz');
   protected readonly heroName = signal('Aldren');
   protected readonly gameState = signal<GameState | null>(null);
-  protected readonly animating = signal(false);
-  protected readonly displayedGold = signal(0);
-  protected readonly rewardGold = signal(0);
-  protected readonly coinAnimating = signal(false);
-  protected readonly pendingLoot = signal<Equipment | null>(null);
-  protected readonly player = computed(() => this.gameState()?.player ?? null);
-  protected readonly enemy = computed(() => this.gameState()?.enemy ?? null);
-  protected readonly equippedItems = computed(() => this.player()?.equipment ?? []);
-  protected readonly lootIsUpgrade = computed(() => {
-    const item = this.pendingLoot();
-    const player = this.player();
-    return !!item && !!player && isEquipmentUpgrade(player, item);
-  });
-  protected readonly selectedClassInfo = computed(() => this.classes.find((entry) => entry.id === this.selectedClass()) ?? this.classes[0]);
-  protected readonly selectedClassSprite = computed(() => `assets/actors/${this.selectedClass() === 'caballero' ? 'knight' : this.selectedClass() === 'mago' ? 'mage' : 'bard'}.svg`);
-  protected readonly selectedOutfitSprite = computed(() => `assets/actors/outfit-${this.selectedOutfit()}.svg`);
-  protected readonly selectedTraitSprite = computed(() => `assets/actors/trait-${this.selectedTrait()}.svg`);
-  protected readonly enemyVisible = computed(() => {
-    const state = this.gameState();
-    return !!state && (state.enemyRevealed || isVisibleFrom(state.player.position, state.enemy.position));
-  });
-  protected readonly playerHealth = computed(() => this.percent(this.player()?.hp ?? 0, this.player()?.maxHp ?? 1));
-  protected readonly enemyHealth = computed(() => this.percent(this.enemy()?.hp ?? 0, this.enemy()?.maxHp ?? 1));
-  protected readonly manaPips = computed(() => Array.from({ length: this.player()?.maxMana ?? 0 }, (_, index) => index + 1));
-  protected readonly combatStatus = computed(() => this.gameState()?.status ?? 'active');
-  protected readonly gameLog = computed(() => this.gameState()?.log ?? []);
-  private game?: Phaser.Game;
-  private rewardTimers: ReturnType<typeof setTimeout>[] = [];
+  protected readonly busy = signal(false);
+  protected readonly targetId = signal<number | null>(null);
+  protected readonly banner = signal<{ title: string; subtitle: string; danger: boolean } | null>(null);
+  protected readonly record = signal<RunRecord>(loadRecord());
+  protected readonly newRecord = signal(false);
+  protected readonly muted = signal(sound.muted);
+  protected readonly musicOn = signal(sound.musicOn);
+  protected readonly showHelp = signal(false);
+  protected readonly confirmAbandon = signal(false);
 
-  constructor(private readonly zone: NgZone) {}
+  protected readonly player = computed(() => this.gameState()?.player ?? null);
+  protected readonly floor = computed(() => this.gameState()?.floor ?? 1);
+  protected readonly region = computed(() => REGIONS[Math.min(REGIONS.length - 1, Math.floor((this.floor() - 1) / BOSS_EVERY))]);
+  protected readonly regionIndex = computed(() => ['I', 'II', 'III', 'IV'][Math.min(3, Math.floor((this.floor() - 1) / BOSS_EVERY))]);
+  protected readonly isBossFloor = computed(() => this.floor() % BOSS_EVERY === 0);
+  protected readonly xpNeeded = computed(() => xpToNext(this.player()?.level ?? 1));
+  protected readonly xpPercent = computed(() => this.percent(this.player()?.xp ?? 0, this.xpNeeded()));
+  protected readonly playerHealth = computed(() => this.percent(this.player()?.hp ?? 0, this.player()?.maxHp ?? 1));
+  protected readonly lowHealth = computed(() => this.playerHealth() <= 30 && !!this.player());
+  protected readonly manaPips = computed(() => Array.from({ length: this.player()?.maxMana ?? 0 }, (_, index) => index + 1));
+  protected readonly abilityCost = computed(() => CLASS_INFO[this.player()?.class ?? 'caballero'].abilityCost);
+  protected readonly status = computed(() => this.gameState()?.status ?? 'active');
+  protected readonly gameLog = computed(() => [...(this.gameState()?.log ?? [])].reverse());
+  protected readonly onStairs = computed(() => { const s = this.gameState(); return !!s && onStairs(s); });
+  protected readonly perkChoices = computed(() => (this.busy() ? null : this.gameState()?.perkChoices ?? null));
+  protected readonly pendingLoot = computed(() => (this.busy() || this.perkChoices() ? null : this.gameState()?.loot ?? null));
+  protected readonly shopOpen = computed(() => !this.busy() && !!this.gameState()?.shopOpen);
+  protected readonly visibleEnemies = computed(() => {
+    const s = this.gameState();
+    if (!s) return [];
+    return s.enemies.filter((e) => isVisible(s, e.position))
+      .sort((a, b) => manhattan(a.position, s.player.position) - manhattan(b.position, s.player.position));
+  });
+  protected readonly focusEnemy = computed<Enemy | null>(() => {
+    const s = this.gameState();
+    if (!s) return null;
+    const chosen = this.visibleEnemies().find((e) => e.id === this.targetId());
+    return chosen ?? defaultTarget(s, this.targetId()) ?? this.visibleEnemies()[0] ?? null;
+  });
+  protected readonly focusInRange = computed(() => {
+    const s = this.gameState();
+    const e = this.focusEnemy();
+    return !!s && !!e && canTarget(s, e);
+  });
+  protected readonly enemyHealth = computed(() => this.percent(this.focusEnemy()?.hp ?? 0, this.focusEnemy()?.maxHp ?? 1));
+  protected readonly canAttack = computed(() => {
+    const s = this.gameState();
+    return !!s && !this.busy() && s.status === 'active' && !!defaultTarget(s, this.targetId());
+  });
+  protected readonly score = computed(() => { const s = this.gameState(); return s ? runScore(s) : 0; });
+  protected readonly heroSprite = computed(() => {
+    const p = this.player();
+    return p ? this.spriteUrl(`hero-${p.class}-${p.outfit}-${p.trait}`, () => renderHero(p.class, p.outfit, p.trait, 4)) : '';
+  });
+  protected readonly previewSprite = computed(() => {
+    const cls = this.selectedClass(), outfit = this.selectedOutfit(), trait = this.selectedTrait();
+    return this.spriteUrl(`hero-${cls}-${outfit}-${trait}`, () => renderHero(cls, outfit, trait, 4));
+  });
+  protected readonly focusSprite = computed(() => {
+    const e = this.focusEnemy();
+    return e ? this.spriteUrl(`enemy-${e.kind}`, () => renderSprite(ENEMY_SPRITE_NAME[e.kind], { scale: 3 })) : '';
+  });
+  protected readonly activeBoss = computed<Enemy | null>(() => this.gameState()?.enemies.find((e) => isBoss(e) && e.awake) ?? null);
+  protected readonly bossHealth = computed(() => this.percent(this.activeBoss()?.hp ?? 0, this.activeBoss()?.maxHp ?? 1));
+  protected readonly bossTitle = computed(() => { const b = this.activeBoss(); return b ? ENEMY_INFO[b.kind].title ?? '' : ''; });
+  protected readonly hazardWarning = computed(() => {
+    const s = this.gameState();
+    return !!s && (s.hazards ?? []).some((h) => h.x === s.player.position.x && h.y === s.player.position.y);
+  });
+  private readonly desiredMusic = computed(() => {
+    const s = this.gameState();
+    if (!s || s.status === 'defeat') return null;
+    if (this.activeBoss()) return 'boss:0';
+    return `explore:${REGION_TRANSPOSE[Math.min(3, Math.floor((s.floor - 1) / BOSS_EVERY))]}`;
+  });
+  private audioUnlocked = false;
+  protected readonly merchantSprite = computed(() => this.shopOpen() ? this.spriteUrl('merchant', () => renderSprite('merchant', { scale: 4 })) : '');
+
+  private game?: Phaser.Game;
+  private walkTarget: { x: number; y: number } | null = null;
+  private bannerTimer?: ReturnType<typeof setTimeout>;
+  private spriteCache = new Map<string, string>();
+
+  constructor(private readonly zone: NgZone) {
+    // La música sigue a la partida: tema de exploración por región y tema de jefe en combate.
+    effect(() => {
+      const wanted = this.desiredMusic();
+      const on = this.musicOn();
+      if (!this.audioUnlocked) return;
+      if (!wanted || !on) { sound.stopMusic(); return; }
+      const [track, transpose] = wanted.split(':');
+      sound.playMusic(track as 'explore' | 'boss', Number(transpose));
+    });
+  }
+
+  /** Los navegadores solo dejan sonar audio tras una interacción del usuario. */
+  @HostListener('window:pointerdown')
+  protected unlockAudio(): void {
+    if (this.audioUnlocked) return;
+    this.audioUnlocked = true;
+    const wanted = this.desiredMusic();
+    if (wanted && this.musicOn()) {
+      const [track, transpose] = wanted.split(':');
+      sound.playMusic(track as 'explore' | 'boss', Number(transpose));
+    }
+  }
 
   ngOnInit(): void {
-    const savedGame = loadSavedGame();
-    if (savedGame) {
-      this.gameState.set(savedGame);
-      this.displayedGold.set(savedGame.player.gold);
-      this.pendingLoot.set(savedGame.loot);
-    }
+    const saved = loadSavedGame();
+    if (saved) this.gameState.set(saved);
   }
 
   ngAfterViewInit(): void {
     void this.initializeGame();
   }
 
+  ngOnDestroy(): void {
+    clearTimeout(this.bannerTimer);
+    this.game?.destroy(true);
+  }
+
   private async initializeGame(): Promise<void> {
     if (!this.gameViewport) return;
-    const [{ default: Phaser }, { IsometricScene }] = await Promise.all([
-      import('phaser'),
-      import('./isometric-scene')
-    ]);
-
+    const [{ default: Phaser }, { IsometricScene }] = await Promise.all([import('phaser'), import('./isometric-scene')]);
     this.game = new Phaser.Game({
       type: Phaser.CANVAS,
       parent: this.gameViewport.nativeElement,
       width: 800,
       height: 520,
-      backgroundColor: '#111714',
+      backgroundColor: '#090c0a',
       pixelArt: true,
       antialias: false,
       scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-      scene: [new IsometricScene((x, y) => this.zone.run(() => this.moveTo(x, y)))]
+      scene: [new IsometricScene({ onCell: (x, y) => this.zone.run(() => this.clickCell(x, y)) })]
     });
-    this.game.events.once(Phaser.Core.Events.READY, () => {
-      this.syncScene();
-      if (this.gameState()?.status === 'victory') this.activeScene()?.playEnemyFall(() => undefined);
-    });
+    this.game.events.once(Phaser.Core.Events.READY, () => this.scene()?.sync(this.gameState() ?? undefined));
   }
 
-  ngOnDestroy(): void {
-    this.clearRewardTimers();
-    this.game?.destroy(true);
+  // ------------------------------------------------------------ teclado
+
+  @HostListener('window:keydown', ['$event'])
+  protected onKey(event: KeyboardEvent): void {
+    this.unlockAudio();
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (event.key === 'Enter' && !this.player()) this.beginJourney();
+      return;
+    }
+    const key = event.key.toLowerCase();
+    const s = this.gameState();
+    if (!s) return;
+    if (s.status === 'defeat') {
+      if (key === 'enter' || key === 'r') this.retrySameClass();
+      return;
+    }
+    if (this.perkChoices()) {
+      const index = ['1', '2', '3'].indexOf(key);
+      if (index >= 0 && this.perkChoices()![index]) this.pickPerk(this.perkChoices()![index]);
+      return;
+    }
+    if (this.pendingLoot()) {
+      if (key === 'enter' || key === 'e') { if (this.lootIsUpgrade()) this.equipLoot(); else this.discardLoot(); }
+      if (key === 'escape' || key === 'x') this.discardLoot();
+      return;
+    }
+    if (this.shopOpen()) {
+      if (key === 'escape' || key === 'enter') this.leaveShop();
+      return;
+    }
+    const moves: Record<string, [number, number]> = {
+      arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1],
+      arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0]
+    };
+    if (moves[key]) {
+      event.preventDefault();
+      this.walkTarget = null;
+      const [dx, dy] = moves[key];
+      void this.runTurn((state) => interact(state, { x: state.player.position.x + dx, y: state.player.position.y + dy }, this.targetId()));
+      return;
+    }
+    if (key === '1' || key === 'f') { event.preventDefault(); this.doAttack(); }
+    else if (key === '2' || key === 'q') { event.preventDefault(); this.doAbility(); }
+    else if (key === '3' || key === 'p') { event.preventDefault(); this.doPotion(); }
+    else if (key === ' ' || key === '.') { event.preventDefault(); if (!event.repeat) this.doWait(); }
+    else if (key === 'e' || key === 'enter') { event.preventDefault(); this.doDescend(); }
+    else if (key === 'tab') { event.preventDefault(); this.cycleTarget(); }
+    else if (key === '?' || key === 'h') this.showHelp.update((v) => !v);
   }
 
-  protected chooseClass(playerClass: PlayerClass): void {
-    this.selectedClass.set(playerClass);
-  }
+  // ------------------------------------------------------------ acciones
 
-  protected chooseOutfit(outfit: OutfitId): void {
-    this.selectedOutfit.set(outfit);
-  }
-
-  protected chooseTrait(trait: TraitId): void {
-    this.selectedTrait.set(trait);
-  }
-
-  protected updateName(event: Event): void {
-    this.heroName.set((event.target as HTMLInputElement).value);
+  protected chooseClass(playerClass: PlayerClass): void { sound.play('click'); this.selectedClass.set(playerClass); }
+  protected chooseOutfit(outfit: OutfitId): void { sound.play('click'); this.selectedOutfit.set(outfit); }
+  protected chooseTrait(trait: TraitId): void { sound.play('click'); this.selectedTrait.set(trait); }
+  protected updateName(event: Event): void { this.heroName.set((event.target as HTMLInputElement).value); }
+  protected outfitColor(outfit: OutfitId): string { return OUTFIT_PALETTES[outfit]['c']; }
+  protected classSprite(cls: PlayerClass): string {
+    return this.spriteUrl(`class-${cls}-${this.selectedOutfit()}`, () => renderSprite(CLASS_SPRITE[cls], { scale: 2, palette: OUTFIT_PALETTES[this.selectedOutfit()] }));
   }
 
   protected beginJourney(): void {
-    const appearance: PlayerAppearance = { outfit: this.selectedOutfit(), trait: this.selectedTrait() };
-    const state = createGame(this.heroName().trim() || 'Aldren', this.selectedClass(), undefined, appearance);
-    this.displayedGold.set(state.player.gold);
-    this.pendingLoot.set(null);
-    this.setGameState(state);
+    this.unlockAudio();
+    sound.play('descend');
+    const state = createGame(this.heroName().trim() || 'Aldren', this.selectedClass(), { outfit: this.selectedOutfit(), trait: this.selectedTrait() });
+    this.newRecord.set(false);
+    this.targetId.set(null);
+    this.setState(state);
+    this.scene()?.sync(state);
+    this.showBanner('Profundidad 1', REGIONS[0], false);
   }
 
-  protected act(action: PlayerAction): void {
-    const current = this.gameState();
-    if (!current || this.animating()) return;
-    const next = resolvePlayerAction(current, action);
-    if (next.turn === current.turn) {
-      this.setGameState(next);
+  protected retrySameClass(): void {
+    const p = this.player();
+    if (!p) return;
+    this.selectedClass.set(p.class);
+    this.selectedOutfit.set(p.outfit);
+    this.selectedTrait.set(p.trait);
+    this.heroName.set(p.name);
+    this.beginJourney();
+  }
+
+  protected requestNewCharacter(): void {
+    const s = this.gameState();
+    if (s && s.status === 'active' && (s.floor > 1 || s.player.level > 1)) {
+      this.confirmAbandon.set(true);
       return;
     }
-
-    if (action === 'potion') {
-      this.setGameState(next);
-      this.animateEnemyResponse(next);
-      return;
-    }
-
-    this.animating.set(true);
-    const finishAttack = () => this.zone.run(() => {
-      if (this.gameState() !== current) {
-        this.animating.set(false);
-        return;
-      }
-      this.setGameState(next);
-      if (next.status === 'victory') {
-        const fallen = () => this.zone.run(() => this.animateRewards(current.player.gold, next));
-        const scene = this.activeScene();
-        if (scene) scene.playEnemyFall(fallen);
-        else fallen();
-        return;
-      }
-      this.animateEnemyResponse(next);
-    });
-    const scene = this.activeScene();
-    if (scene) scene.playAttackAnimation(current.player.class, action, finishAttack);
-    else finishAttack();
+    this.startNewCharacter();
   }
 
   protected startNewCharacter(): void {
-    this.clearRewardTimers();
-    this.selectedClass.set('caballero');
-    this.selectedOutfit.set('acero');
-    this.selectedTrait.set('cicatriz');
-    this.animating.set(false);
-    this.coinAnimating.set(false);
-    this.displayedGold.set(0);
-    this.pendingLoot.set(null);
+    this.confirmAbandon.set(false);
+    this.walkTarget = null;
     this.gameState.set(null);
+    this.targetId.set(null);
     clearSavedGame();
-    this.syncScene();
+    this.scene()?.sync(undefined);
   }
 
-  protected restartEncounter(): void {
-    const current = this.gameState();
-    if (!current) return;
-    const restoredHero = { ...current.player, hp: current.player.maxHp, mana: current.player.maxMana, potions: 2 };
-    this.setGameState(createGame(restoredHero.name, restoredHero.class, restoredHero));
+  protected toggleMusic(): void {
+    this.unlockAudio();
+    sound.setMusic(!this.musicOn());
+    this.musicOn.set(sound.musicOn);
   }
 
-  protected equipped(slot: EquipmentSlot): Equipment | undefined {
-    return this.player()?.equipment.find((item) => item.slot === slot);
+  protected enemyDescription(enemy: Enemy): string {
+    return ENEMY_INFO[enemy.kind].description;
+  }
+
+  protected toggleMute(): void {
+    sound.setMuted(!this.muted());
+    this.muted.set(sound.muted);
+    sound.play('click');
+  }
+
+  protected doAttack(): void { this.walkTarget = null; void this.runTurn((s) => attack(s, this.targetId())); }
+  protected doAbility(): void { this.walkTarget = null; void this.runTurn((s) => useAbility(s, this.targetId())); }
+  protected doPotion(): void { this.walkTarget = null; void this.runTurn((s) => drinkPotion(s)); }
+  protected doWait(): void { this.walkTarget = null; void this.runTurn((s) => waitTurn(s)); }
+  protected doDescend(): void { this.walkTarget = null; void this.runTurn((s) => descend(s)); }
+
+  protected selectTarget(enemy: Enemy): void {
+    this.targetId.set(enemy.id);
+    this.scene()?.setTarget(enemy.id);
+  }
+
+  protected cycleTarget(): void {
+    const list = this.visibleEnemies();
+    if (!list.length) return;
+    const index = list.findIndex((e) => e.id === this.focusEnemy()?.id);
+    this.selectTarget(list[(index + 1) % list.length]);
+  }
+
+  protected pickPerk(perk: PerkId): void {
+    const s = this.gameState();
+    if (!s) return;
+    sound.play('levelup');
+    this.setState(choosePerk(s, perk));
+  }
+
+  protected lootIsUpgrade(): boolean {
+    const item = this.pendingLoot();
+    const p = this.player();
+    return !!item && !!p && isEquipmentUpgrade(p, item);
   }
 
   protected equipLoot(): void {
-    const state = this.gameState();
-    const item = this.pendingLoot();
-    if (!state || !item || !isEquipmentUpgrade(state.player, item)) return;
-    this.setGameState(equipItem(state, item));
-    this.pendingLoot.set(null);
+    const s = this.gameState();
+    if (!s?.loot) return;
+    sound.play('chest');
+    this.setState(equipItem(s, s.loot));
   }
 
   protected discardLoot(): void {
-    const state = this.gameState();
-    const item = this.pendingLoot();
-    if (!state || !item) return;
-    this.setGameState({
-      ...state,
-      loot: null,
-      log: [...state.log, `Descartas ${item.name}.`].slice(-5)
-    });
-    this.pendingLoot.set(null);
+    const s = this.gameState();
+    if (!s?.loot) return;
+    sound.play('coin');
+    this.setState(discardLoot(s));
   }
 
-  private moveTo(x: number, y: number): void {
+  protected buy(offerId: string): void {
+    const s = this.gameState();
+    if (!s) return;
+    const next = buyOffer(s, offerId);
+    if (next !== s) sound.play('coin');
+    this.setState(next);
+  }
+
+  protected leaveShop(): void {
+    const s = this.gameState();
+    if (s) this.setState(closeShop(s));
+  }
+
+  protected equipped(slot: EquipmentSlot): Equipment | undefined {
+    const p = this.player();
+    return p ? equippedIn(p, slot) : undefined;
+  }
+
+  protected describe(item: Equipment | undefined): string {
+    return item ? describeItem(item) : 'Vacío';
+  }
+
+  protected powerDelta(item: Equipment): number {
+    return Math.round(itemPower(item) - itemPower(this.equipped(item.slot)));
+  }
+
+  protected enemyEpithet(enemy: Enemy): string {
+    return (enemy.elite ? 'ÉLITE · ' : '') + ENEMY_INFO[enemy.kind].epithet;
+  }
+
+  protected percentOf(value: number): string {
+    return `${Math.round(value * 100)} %`;
+  }
+
+  protected perkCount(perk: PerkId): number {
+    return this.player()?.perks.filter((p) => p === perk).length ?? 0;
+  }
+
+  protected uniquePerks(): PerkId[] {
+    return [...new Set(this.player()?.perks ?? [])];
+  }
+
+  private clickCell(x: number, y: number): void {
+    const s = this.gameState();
+    if (!s || this.busy()) return;
+    const enemy = s.enemies.find((e) => e.position.x === x && e.position.y === y && isVisible(s, e.position));
+    if (enemy) this.selectTarget(enemy);
+    const distance = manhattan(s.player.position, { x, y });
+    this.walkTarget = !enemy && distance > 1 ? { x, y } : null;
+    void this.runTurn((state) => interact(state, { x, y }, this.targetId()));
+  }
+
+  /** Ejecuta un turno: calcula el resultado, lo anima y guarda. */
+  private async runTurn(action: (state: GameState) => TurnResult): Promise<void> {
     const current = this.gameState();
-    if (!current || this.animating()) return;
-    const next = movePlayerStep(current, { x, y });
-    this.setGameState(next);
-    if (next.turn !== current.turn) this.animateEnemyResponse(next);
-  }
-
-  private animateEnemyResponse(state: GameState): void {
-    if (state.status !== 'active') {
-      this.animating.set(false);
+    if (!current || this.busy() || current.status !== 'active') return;
+    const result = action(current);
+    const next = result.state;
+    if (!result.tookTurn) {
+      this.setState(next);
+      if (result.events.length) await this.scene()?.play(result.events, next);
+      if (next.shopOpen && !current.shopOpen) sound.play('coin');
+      this.walkTarget = null;
       return;
     }
-    this.animating.set(true);
-    const finish = () => this.zone.run(() => {
-      if (this.gameState() === state) this.setGameState(resolveEnemyTurn(state));
-      this.animating.set(false);
-    });
-    const scene = this.activeScene();
-    if (scene) scene.playEnemyAttackAnimation(finish);
-    else finish();
-  }
 
-  private animateRewards(previousGold: number, state: GameState): void {
-    this.animating.set(false);
-    const amount = state.player.gold - previousGold;
-    if (amount <= 0) {
-      this.pendingLoot.set(state.loot);
+    const scene = this.scene();
+    const floorChanged = next.floor !== current.floor;
+    this.busy.set(true);
+    if (floorChanged) {
+      sound.play('descend');
+      this.setState(next);
+      this.targetId.set(null);
+      if (scene) {
+        scene.cameras.main.fadeOut(260, 0, 0, 0);
+        await new Promise((r) => setTimeout(r, 280));
+        scene.sync(next);
+        scene.cameras.main.fadeIn(420, 0, 0, 0);
+      }
+      const boss = next.floor % BOSS_EVERY === 0;
+      this.showBanner(`Profundidad ${next.floor}`, boss ? '¡Guarida del Guardián hueco!' : REGIONS[Math.min(3, Math.floor((next.floor - 1) / BOSS_EVERY))], boss);
+      if (boss) setTimeout(() => sound.play('boss'), 300);
+      this.busy.set(false);
       return;
     }
-    this.clearRewardTimers();
-    this.displayedGold.set(previousGold);
-    this.rewardGold.set(amount);
-    this.coinAnimating.set(true);
-    const steps = Math.min(amount, 12);
-    for (let step = 1; step <= steps; step++) {
-      const timer = setTimeout(() => this.zone.run(() => {
-        this.displayedGold.set(previousGold + Math.round(amount * step / steps));
-        if (step === steps) {
-          this.coinAnimating.set(false);
-          this.pendingLoot.set(state.loot);
-          this.rewardTimers = [];
-        }
-      }), step * 65);
-      this.rewardTimers.push(timer);
+
+    this.gameState.set(next); // la interfaz se actualiza mientras se anima el tablero
+    const wake = result.events.find((e) => e.type === 'bosswake');
+    if (wake && wake.type === 'bosswake') this.showBanner(wake.name, wake.title, true);
+    await scene?.play(result.events, next);
+    const bossDeath = result.events.find((e) => e.type === 'death' && e.boss);
+    if (bossDeath) {
+      sound.play('victory');
+      this.showBanner('Jefe derrotado', 'La escalera se ha abierto', false);
     }
+    if (!scene) this.scene()?.sync(next);
+    this.setState(next);
+    this.busy.set(false);
+    if (this.targetId() !== null && !next.enemies.some((e) => e.id === this.targetId())) this.targetId.set(null);
+    this.scene()?.setTarget(this.focusEnemy()?.id ?? null);
+
+    if (next.status === 'defeat') {
+      this.walkTarget = null;
+      sound.stopMusic();
+      this.finishRun(next);
+      return;
+    }
+    this.continueWalk(next, result);
   }
 
-  private clearRewardTimers(): void {
-    for (const timer of this.rewardTimers) clearTimeout(timer);
-    this.rewardTimers = [];
+  private continueWalk(state: GameState, result: TurnResult): void {
+    const goal = this.walkTarget;
+    if (!goal) return;
+    const reached = state.player.position.x === goal.x && state.player.position.y === goal.y;
+    const interrupted = state.perkChoices || state.loot || state.shopOpen || this.visibleEnemies().some((e) => e.awake)
+      || result.events.some((e) => e.type === 'pickup' || e.type === 'damage' || e.type === 'open');
+    if (reached || interrupted) {
+      this.walkTarget = null;
+      return;
+    }
+    setTimeout(() => this.zone.run(() => {
+      if (this.walkTarget === goal) void this.runTurn((s) => interact(s, goal, this.targetId()));
+    }), 20);
   }
 
-  private setGameState(state: GameState): void {
+  private finishRun(state: GameState): void {
+    sound.play('defeat');
+    const previous = this.record();
+    const score = runScore(state);
+    const updated: RunRecord = {
+      bestFloor: Math.max(previous.bestFloor, state.floor),
+      bestScore: Math.max(previous.bestScore, score),
+      runs: previous.runs + 1,
+      totalKills: previous.totalKills + state.stats.kills
+    };
+    this.newRecord.set(score > previous.bestScore);
+    this.record.set(updated);
+    saveRecord(updated);
+  }
+
+  private showBanner(title: string, subtitle: string, danger: boolean): void {
+    clearTimeout(this.bannerTimer);
+    this.banner.set({ title, subtitle, danger });
+    this.bannerTimer = setTimeout(() => this.banner.set(null), 2300);
+  }
+
+  private setState(state: GameState): void {
     this.gameState.set(state);
     saveGame(state);
-    this.syncScene();
+    const scene = this.scene();
+    if (scene && !scene.isBusy()) scene.sync(state);
   }
 
-  private syncScene(): void {
-    const state = this.gameState();
-    this.activeScene()?.setWorld(state ?? undefined);
-  }
-
-  private activeScene(): IsometricScene | undefined {
+  private scene(): IsometricScene | undefined {
     const scene = this.game?.scene.getScene('IsometricScene') as IsometricScene | undefined;
     return scene?.scene.isActive() ? scene : undefined;
+  }
+
+  private spriteUrl(key: string, render: () => HTMLCanvasElement): string {
+    if (typeof document === 'undefined') return '';
+    let url = this.spriteCache.get(key);
+    if (!url) {
+      url = render().toDataURL();
+      this.spriteCache.set(key, url);
+    }
+    return url;
   }
 
   private percent(value: number, maximum: number): number {
